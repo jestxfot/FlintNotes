@@ -81,6 +81,9 @@ export function propertiesForm(source: string, root: HTMLElement, ctx: CodeBlock
     }, 150)
   })
   let doc: Document
+  // A property being added is a row on the screen only, until it is given a name: Escape or leaving it
+  // takes it away again, as in Obsidian, instead of leaving an empty `свойство: ""` in the note.
+  let draft = false
 
   const save = () => {
     const yaml = doc.contents && isMap(doc.contents) && doc.contents.items.length ? doc.toString({ flowCollectionPadding: false }) : ''
@@ -206,16 +209,52 @@ export function propertiesForm(source: string, root: HTMLElement, ctx: CodeBlock
 
     const add = el('button', 'props-add', '+ Добавить свойство')
     add.onclick = () => {
-      let name = 'свойство'
-      for (let i = 2; doc.has(name); i++) name = `свойство ${i}`
-      doc.set(name, '')
-      save()
-      const inputs = root.querySelectorAll<HTMLInputElement>('.props-name')
+      draft = true
+      render()
       // Focused, so that the names to choose from are offered at once.
-      inputs[inputs.length - 1]?.focus()
-      inputs[inputs.length - 1]?.select()
+      root.querySelector<HTMLInputElement>('.props-draft .props-name')?.focus()
     }
-    root.replaceChildren(el('div', 'props-heading', 'Свойства'), ...rows, add)
+    root.replaceChildren(el('div', 'props-heading', 'Свойства'), ...rows, ...(draft ? [draftRow()] : []), add)
+  }
+
+  /** The row of a property not yet named: it reaches the note only when a name is typed or chosen. */
+  const draftRow = () => {
+    const row = el('div', 'props-row props-draft')
+    row.append(Object.assign(ctx.app.icons.draw(KIND_ICONS.text), { className: 'icon props-icon' }))
+    const name = row.appendChild(el('input', 'props-name'))
+    name.placeholder = 'Имя свойства'
+    name.setAttribute('aria-label', 'Имя свойства')
+    const drop = () => {
+      if (!draft) return
+      draft = false
+      render()
+    }
+    name.onchange = () => {
+      const next = name.value.trim()
+      if (!next) return
+      if (doc.has(next)) return ctx.app.notice(`Свойство «${next}» уже есть`)
+      draft = false
+      // It takes the kind of value this name has elsewhere in the vault (a flag, a number, a list).
+      const known = vaultProperties().get(next)
+      setYamlValue(doc, next, known && known.kind !== 'text' ? convert('', known.kind) : '')
+      save()
+      // The value is what is filled in next.
+      root.querySelector<HTMLElement>(`.props-row[data-key="${CSS.escape(next)}"] .props-value, .props-row[data-key="${CSS.escape(next)}"] .props-list input`)?.focus()
+    }
+    name.addEventListener('keydown', (event) => event.key === 'Escape' && drop())
+    // Leaving the name unfilled takes the row away; a name being taken from the list keeps the focus, so it is not left.
+    name.addEventListener('blur', () => setTimeout(() => !row.contains(document.activeElement) && drop(), 0))
+    suggestNames(name)
+    // The value waits for the name: a click on it goes to the name.
+    const value = row.appendChild(el('input', 'props-value'))
+    value.readOnly = true
+    value.tabIndex = -1
+    value.placeholder = 'Нет значения'
+    value.onmousedown = (event) => {
+      event.preventDefault()
+      name.focus()
+    }
+    return row
   }
 
   /** Every property name in the vault: how many notes have it, and the kind of value it usually has. */
