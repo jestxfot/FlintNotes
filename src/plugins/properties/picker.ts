@@ -16,7 +16,9 @@ import { path as paths, type App } from '../../api'
  */
 
 const SUGGEST_HEIGHT = 330
-const RICH_HEIGHT = 520
+/** The picker of a family is a window of its own under the field: as large as the screen allows, within reason. */
+const RICH_WIDTH = 1120
+const richHeight = () => Math.min(720, Math.round(window.innerHeight * 0.75))
 const IMAGE_KEYS = ['img', 'image', 'cover', 'banner', 'thumbnail', 'poster', 'обложка']
 /** Properties that say what a note belongs to rather than what it is: not worth a column. */
 const PLUMBING = new Set(['aliases', 'alias', 'link', 'links', 'type', 'cssclasses', 'cssclass', 'values for', 'values base', 'publish', 'permalink'])
@@ -91,10 +93,12 @@ const empty = (value: unknown) => value === null || value === undefined || value
 const bareProp = (name: string) => name.replace(/^note\./, '')
 const RATING = /star|rating|оценк|рейтинг|звезд/i
 
-/** When a note was: the day in its name (daily notes), or when it was last changed. */
+/** The day a note was: the day in its name (daily notes), or the day it was last changed. Days, not moments: notes of one day rank alike. */
 function dayOf(app: App, note: string): number {
   const day = /(\d{4}-\d{2}-\d{2})/.exec(paths.basename(note))
-  return day ? Date.parse(day[1] + 'T12:00:00') : (app.vault.get(note)?.mtime ?? 0)
+  if (day) return Date.parse(day[1] + 'T12:00:00')
+  const mtime = app.vault.get(note)?.mtime ?? 0
+  return mtime ? new Date(mtime).setHours(12, 0, 0, 0) : 0
 }
 
 /** "сегодня", "вчера", "3 дн. назад", "12 мар.": how long ago, said shortly. */
@@ -273,22 +277,50 @@ function fitsFilters(app: App, note: string, filters: Filter[], base: string | n
   })
 }
 
-/** A picture: the server's small copy of it when it can make one, the picture itself when not. */
-function picture(app: App, raw: unknown, note: string, width: number): HTMLImageElement | null {
+/**
+ * How each picture loaded, kept for the session: the list is drawn again at every key typed and the preview at every
+ * move of the pointer, and a picture the server could not make small (its answer is an error, which the browser does not
+ * keep) would be asked for again each time, and shown only after waiting for that error once more.
+ */
+const pictures = new Map<string, 'small' | 'original' | 'broken'>()
+/** The server's small copies are left alone for a minute after they failed several times in a row (the web out of its reach). */
+let trouble = 0
+let pausedUntil = 0
+
+/** A picture: the server's small copy of it when it can make one, the picture itself when not; `null` when there is none or it is broken. */
+function picture(app: App, raw: unknown, note: string, width: number, broken?: () => void): HTMLImageElement | null {
   const text = strings(raw)[0]?.replace(/^!?\[\[|\]\]$/g, '').split('|')[0] ?? ''
   if (!text) return null
   const web = /^https?:/i.test(text)
   const local = web ? null : app.metadata.resolve(text, note)
   const original = web ? text : local ? app.vault.url(local) : ''
-  if (!original) return null
+  if (!original || pictures.get(original) === 'broken') return null
   const youtube = YOUTUBE.exec(text)
-  const px = Math.ceil(width * (window.devicePixelRatio || 1))
+  // One size per kind of place (a row, a card, the preview), so that every drawing asks for the same address and the browser has it.
+  const px = width <= 64 ? 128 : 400
+  const small = youtube ? youtube[1] + 'mqdefault' + youtube[2] : local ? app.vault.thumbUrl(local, px) : app.vault.thumbWebUrl(original, px)
+  const useSmall = pictures.get(original) !== 'original' && (!!youtube || Date.now() >= pausedUntil)
   const img = el('img', 'pick-img')
   img.alt = ''
-  img.loading = 'lazy'
   img.decoding = 'async'
-  img.src = youtube ? youtube[1] + 'mqdefault' + youtube[2] : local ? app.vault.thumbUrl(local, px) : app.vault.thumbWebUrl(original, px)
-  img.addEventListener('error', () => (img.src !== original ? (img.src = original) : img.classList.add('is-broken')))
+  img.src = useSmall ? small : original
+  img.addEventListener('load', () => {
+    if (img.src === original) pictures.set(original, pictures.get(original) ?? 'original')
+    else {
+      pictures.set(original, 'small')
+      trouble = 0
+    }
+  })
+  img.addEventListener('error', () => {
+    if (img.src !== original) {
+      pictures.set(original, 'original')
+      if (++trouble >= 4) pausedUntil = Date.now() + 60_000
+      img.src = original
+      return
+    }
+    pictures.set(original, 'broken')
+    broken?.()
+  })
   return img
 }
 
@@ -453,13 +485,13 @@ export function attachPicker(options: PickerOptions): void {
     if (!input.isConnected) return close()
     const box = input.getBoundingClientRect()
     const rich = popup.classList.contains('pick')
-    const width = rich ? Math.min(760, window.innerWidth - 16) : Math.min(560, Math.max(260, box.width))
+    const width = rich ? Math.min(RICH_WIDTH, window.innerWidth - 32) : Math.min(560, Math.max(260, box.width))
     popup.style.width = rich ? width + 'px' : ''
     popup.style.minWidth = rich ? '' : Math.max(260, box.width) + 'px'
     popup.style.left = Math.max(8, Math.min(box.left, window.innerWidth - width - 8)) + 'px'
     const below = window.innerHeight - box.bottom - 12
     const above = box.top - 12
-    const limit = rich ? RICH_HEIGHT : SUGGEST_HEIGHT
+    const limit = rich ? richHeight() : SUGGEST_HEIGHT
     if (below >= Math.min(limit, 300) || below >= above) {
       popup.style.top = box.bottom + 4 + 'px'
       popup.style.bottom = ''
@@ -520,8 +552,13 @@ export function attachPicker(options: PickerOptions): void {
       pane.append(el('div', 'pick-preview-empty', item === 'new' ? 'Новая заметка появится в «' + (family?.title ?? '') + '»' : 'Ничего не выбрано'))
       return
     }
-    const img = layout?.image && item.path ? picture(app, item.fm[layout.image], item.path, 260) : null
-    if (img) pane.appendChild(el('div', 'pick-preview-cover')).append(img)
+    if (layout?.image && item.path) {
+      const cover = pane.appendChild(el('div', 'pick-preview-cover'))
+      const stand = () => cover.replaceChildren(placeholder(item, 'pick-preview-stand'))
+      const img = picture(app, item.fm[layout.image], item.path, 300, stand)
+      if (img) cover.append(img)
+      else stand()
+    }
     pane.append(el('div', 'pick-preview-title', item.label))
     pane.append(el('div', 'pick-preview-used', item.uses ? 'В «' + key + '» ' + times(item.uses) + ' · последний — ' + ago(item.last) : 'Ещё не было в «' + key + '»'))
     const props = el('div', 'pick-preview-props')
@@ -549,6 +586,14 @@ export function attachPicker(options: PickerOptions): void {
       },
       () => {},
     )
+  }
+
+  /** What stands for a note with no picture: its icon, or its first letter. */
+  const placeholder = (item: Choice, className = ''): HTMLElement => {
+    const own = item.path ? app.icons.look('file', item.path) : undefined
+    const node = own?.icon ? app.icons.draw(own.icon, own.color) : el('span', 'pick-initial', item.label.slice(0, 1).toUpperCase())
+    if (className) node.classList.add(className)
+    return node
   }
 
   const light = () => {
@@ -662,12 +707,11 @@ export function attachPicker(options: PickerOptions): void {
       if (item.fits) row.classList.add('is-fit')
       if (lay.image) {
         const cover = row.appendChild(el('span', 'pick-cover' + (lay.contain ? ' is-contain' : '')))
-        const img = item.path ? picture(app, item.fm[lay.image], item.path, cards ? 200 : 64) : null
+        // A picture that does not come gives its place to the note's icon (or its first letter), not to an empty box.
+        const stand = () => cover.replaceChildren(placeholder(item))
+        const img = item.path ? picture(app, item.fm[lay.image], item.path, cards ? 200 : 64, stand) : null
         if (img) cover.append(img)
-        else {
-          const own = item.path ? app.icons.look('file', item.path) : undefined
-          cover.append(own?.icon ? app.icons.draw(own.icon, own.color) : el('span', 'pick-initial', item.label.slice(0, 1).toUpperCase()))
-        }
+        else stand()
       }
       const name = row.appendChild(el('span', 'props-suggest-name', item.label))
       const own = !lay.image && item.path ? app.icons.look('file', item.path) : undefined

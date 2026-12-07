@@ -486,7 +486,7 @@
 /* Cards: the picture first, as the base's cards. */
 .pick-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(138px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   gap: 8px;
   padding: 2px;
 }
@@ -518,6 +518,7 @@
 
 .pick-card-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
@@ -558,7 +559,7 @@
 /* The preview: the chosen note larger, beside the list, when there is room. */
 .pick-preview {
   display: flex;
-  flex: 0 0 230px;
+  flex: 0 0 290px;
   flex-direction: column;
   gap: 8px;
   padding: 12px;
@@ -574,6 +575,10 @@
 }
 
 .pick-preview-cover {
+  display: grid;
+  place-items: center;
+  color: var(--text-faint);
+  font-size: 28px;
   overflow: hidden;
   border-radius: var(--radius-l);
   background: var(--bg-hover);
