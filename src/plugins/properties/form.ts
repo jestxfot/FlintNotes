@@ -1,5 +1,6 @@
 import { isMap, isScalar, parseDocument, type Document } from 'yaml'
 import { renderInline, setYamlValue, type CodeBlockContext, type CodeBlockInstance } from '../../api'
+import { attachPicker } from './picker'
 import { dateHint, senseOf, SENSES, type DateSense } from './smart-dates'
 
 type Kind = 'text' | 'number' | 'checkbox' | 'date' | 'datetime' | 'list'
@@ -344,83 +345,11 @@ export function propertiesForm(source: string, root: HTMLElement, ctx: CodeBlock
   }
 
   /**
-   * Offers, under a value's field, the values this very property has in other
-   * notes, the most used first: a note's `breakfast` suggests what was written
-   * in `breakfast` elsewhere, not every note or tag of the vault.
+   * Offers, under a value's field, what it can be: the values this property has in other notes, or, when they are
+   * notes of one family (the dishes of «Food»), that whole family drawn as its base draws it (picker.ts).
    */
-  const suggest = (input: HTMLInputElement, key: string, pick: (value: string) => void, taken: string[] = []) => {
-    let popup: HTMLElement | null = null
-    const close = () => {
-      popup?.remove()
-      popup = null
-    }
-    const open = () => {
-      const counts = new Map<string, number>()
-      const had = new Set(taken.map((item) => (key === 'tags' ? item.replace(/^#/, '').toLowerCase() : item.trim())))
-      for (const note of ctx.app.metadata.notes()) {
-        const value = ctx.app.metadata.get(note)?.frontmatter?.[key]
-        for (const item of Array.isArray(value) ? value : [value]) {
-          if (typeof item !== 'string' && typeof item !== 'number') continue
-          const text = String(item).trim()
-          // A tag is the same tag with or without its `#`, in any case of letters.
-          const same = key === 'tags' ? text.replace(/^#/, '').toLowerCase() : text
-          if (same && !had.has(same)) counts.set(key === 'tags' ? same : text, (counts.get(key === 'tags' ? same : text) ?? 0) + 1)
-        }
-      }
-      // A property that links to objects of a type (the Objects plugin's `company`, `project`) offers those objects, and only them.
-      const related = ctx.app.services.get<{ suggestValues?(key: string, source: string): string[] }>('objects')?.suggestValues?.(key, ctx.path) ?? []
-      if (related.length) {
-        const wanted = new Set(related)
-        for (const value of counts.keys()) if (!wanted.has(value)) counts.delete(value)
-        for (const value of related) if (!had.has(value) && !counts.has(value)) counts.set(value, 0)
-      }
-      const typed = input.value.trim().toLowerCase()
-      // The notes opened lately come first: those are the ones usually written into. Then the most used.
-      const recent = new Map(ctx.app.positions.recent().map((path, i) => [path, i]))
-      const lately = (value: string) => {
-        const link = /^\[\[([^\]|#]+)/.exec(value)
-        const dest = link ? ctx.app.metadata.resolve(link[1], ctx.path) : null
-        return (dest ? recent.get(dest) : undefined) ?? Infinity
-      }
-      const values = [...counts]
-        .filter(([value]) => !typed || value.toLowerCase().includes(typed))
-        .map(([value, count]) => ({ value, count, lately: lately(value) }))
-        .sort((a, b) => a.lately - b.lately || b.count - a.count || a.value.localeCompare(b.value))
-        // Before anything is typed, only a few: the list must not cover the note being written.
-        .slice(0, typed ? 40 : 7)
-        .map(({ value }) => [value])
-      close()
-      if (!values.length) return
-      popup = document.body.appendChild(el('div', 'props-suggest'))
-      const box = input.getBoundingClientRect()
-      popup.style.left = `${box.left}px`
-      popup.style.top = `${box.bottom + 4}px`
-      popup.style.minWidth = `${Math.max(260, box.width)}px`
-      popup.style.maxHeight = `${Math.max(120, Math.min(SUGGEST_HEIGHT, window.innerHeight - box.bottom - 16))}px`
-      for (const [value] of values) {
-        const link = /^\[\[([^\]|]+)(?:\|([^\]]+))?\]\]$/.exec(value)
-        const row = popup.appendChild(el('button', 'props-suggest-row'))
-        // The icon of the tag, or of the note a link leads to.
-        const dest = link ? ctx.app.metadata.resolve(link[1].split('#')[0], ctx.path) : null
-        const look = key === 'tags' ? ctx.app.icons.look('tag', value.replace(/^#/, '')) : dest ? ctx.app.icons.look('file', dest) : undefined
-        const name = el('span', 'props-suggest-name', link ? (link[2] ?? link[1].split('/').pop()!) : key === 'tags' ? value.replace(/^#/, '') : value)
-        if (look?.icon) name.prepend(Object.assign(ctx.app.icons.draw(look.icon, look.color), { className: 'icon props-suggest-icon' }))
-        row.append(name)
-        if (link) row.append(ctx.app.icons.draw('link'))
-        // The field keeps the focus: the choice is made on the press, before the field would lose it.
-        row.onmousedown = (event) => {
-          event.preventDefault()
-          close()
-          input.value = ''
-          pick(value)
-        }
-      }
-    }
-    input.addEventListener('focus', open)
-    input.addEventListener('input', open)
-    input.addEventListener('blur', close)
-    input.addEventListener('keydown', (event) => event.key === 'Escape' && close())
-  }
+  const suggest = (input: HTMLInputElement, key: string, pick: (value: string) => void, taken: string[] = []) =>
+    attachPicker({ app: ctx.app, input, key, source: ctx.path, taken: () => taken, pick })
 
   /** The control for one value, chosen by its type. */
   const editor = (key: string, value: unknown, kind: Kind): HTMLElement => {
@@ -446,12 +375,16 @@ export function propertiesForm(source: string, root: HTMLElement, ctx: CodeBlock
       const toInput = () => {
         shown.replaceWith(input)
         input.focus()
+        // What is typed replaces the link: choosing another is what the pencil is mostly for.
+        input.select()
       }
       edit.onclick = toInput
       shown.onclick = (event) => event.target === shown && toInput()
       input.type = 'text'
       input.value = value
-      input.onchange = () => set(input.value)
+      // A field taken away (the form drawn again after a choice) may still report its change: what it held is stale by then.
+      input.onchange = () => input.isConnected && set(input.value)
+      suggest(input, key, (picked) => set(picked))
       return shown
     }
     input.type = kind === 'date' ? 'date' : kind === 'datetime' ? 'datetime-local' : kind === 'number' ? 'number' : 'text'
@@ -460,7 +393,7 @@ export function propertiesForm(source: string, root: HTMLElement, ctx: CodeBlock
     input.value = value === null || value === undefined ? '' : typeof value === 'object' ? JSON.stringify(value) : kind === 'datetime' ? String(value).replace(' ', 'T') : String(value)
     // Nested data cannot be edited as one line of text; it stays readable here and editable in the source.
     input.readOnly = typeof value === 'object' && value !== null
-    input.onchange = () => set(kind === 'number' ? (input.value === '' ? null : Number(input.value)) : input.value)
+    input.onchange = () => input.isConnected && set(kind === 'number' ? (input.value === '' ? null : Number(input.value)) : input.value)
     if (kind === 'text') suggest(input, key, (picked) => set(picked))
     return input
   }
@@ -498,7 +431,7 @@ export function propertiesForm(source: string, root: HTMLElement, ctx: CodeBlock
       input.value = ''
       if (fresh.length) set([...items, ...fresh])
     }
-    input.onchange = add
+    input.onchange = () => input.isConnected && add()
     input.onkeydown = (event) => {
       if (event.key === ',') {
         event.preventDefault()

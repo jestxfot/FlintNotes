@@ -263,3 +263,381 @@
 .props-hint[data-tone='late'] {
   color: var(--danger, #d1453b);
 }
+
+/* ---- The value picker (picker.ts) ---- */
+
+/* How a plain value was used: how many times, how lately. */
+.pick-meta {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-faint);
+  font-size: 0.86em;
+}
+
+.pick-count {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Values that are notes of one family: the family's own picker, as its base draws it. */
+.props-suggest.pick {
+  max-width: none;
+  padding: 0;
+  overflow: hidden;
+  animation: pick-in 0.12s ease-out;
+}
+
+@keyframes pick-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+.pick-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px 9px 14px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.pick-title {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pick-view {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.pick-total {
+  padding: 1px 7px;
+  border-radius: 1em;
+  background: var(--bg-hover);
+  font-size: 0.82em;
+  font-variant-numeric: tabular-nums;
+}
+
+.pick-modes {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+  padding: 2px;
+  border-radius: var(--radius-m);
+  background: var(--bg);
+}
+
+.pick-mode {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 24px;
+  border-radius: var(--radius-s, 4px);
+  color: var(--text-faint);
+}
+
+.pick-mode:hover {
+  color: var(--text);
+}
+
+.pick-mode.is-on {
+  background: var(--bg-hover);
+  color: var(--accent);
+}
+
+.pick-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.pick-list {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.pick-section {
+  padding: 10px 8px 4px;
+  color: var(--text-faint);
+  font-size: 0.78em;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* The table: a picture, the name, the base's columns, how this property used it. */
+.pick-row {
+  display: grid !important;
+  grid-template-columns: var(--pick-cols);
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  min-height: 40px;
+  padding: 4px 8px !important;
+}
+
+.pick-header {
+  position: sticky;
+  z-index: 1;
+  top: -4px;
+  min-height: 28px;
+  background: var(--bg-alt);
+  color: var(--text-faint);
+  font-size: 0.78em;
+}
+
+.pick-row .props-suggest-name,
+.pick-card .props-suggest-name {
+  display: block;
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pick-cell {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 0.9em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pick-usage {
+  color: var(--text-faint);
+  font-size: 0.84em;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.pick-stars b {
+  color: #f5b301;
+  font-weight: 400;
+}
+
+.pick-stars i {
+  color: var(--text-faint);
+  font-style: normal;
+  opacity: 0.35;
+}
+
+.pick-pills {
+  display: flex;
+  gap: 4px;
+}
+
+.pick-pill {
+  padding: 0 7px;
+  border-radius: 1em;
+  background: color-mix(in srgb, var(--tag-color, var(--accent)) 15%, transparent);
+  color: var(--tag-color, var(--accent));
+  font-size: 0.9em;
+}
+
+/* A picture keeps its place even when a note has none, so the rows and cards line up. */
+.pick-cover {
+  display: grid;
+  overflow: hidden;
+  place-items: center;
+  border-radius: var(--radius-m);
+  background: var(--bg-hover);
+  color: var(--text-faint);
+}
+
+.pick-row .pick-cover {
+  width: 44px;
+  height: 32px;
+}
+
+.pick-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.pick-cover.is-contain .pick-img {
+  object-fit: contain;
+}
+
+.pick-img.is-broken {
+  visibility: hidden;
+}
+
+.pick-initial {
+  font-weight: 600;
+}
+
+/* Cards: the picture first, as the base's cards. */
+.pick-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(138px, 1fr));
+  gap: 8px;
+  padding: 2px;
+}
+
+.pick-card {
+  display: flex !important;
+  flex-direction: column;
+  align-items: stretch !important;
+  gap: 6px !important;
+  padding: 6px !important;
+  border: 1px solid transparent;
+  border-radius: var(--radius-l) !important;
+}
+
+.pick-card .pick-cover {
+  width: 100%;
+  aspect-ratio: var(--pick-ratio, 1.6);
+  font-size: 22px;
+}
+
+.pick-card .props-suggest-name {
+  font-size: 0.94em;
+  line-height: 1.25;
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.pick-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 1em;
+  color: var(--text-faint);
+  font-size: 0.8em;
+}
+
+.pick-card.is-active,
+.pick-card:hover {
+  border-color: var(--border);
+}
+
+.pick-new {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 6px;
+  padding: 9px 10px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-m);
+  color: var(--accent);
+  text-align: left;
+}
+
+.pick-new:hover,
+.pick-new.is-active {
+  background: var(--bg-hover);
+}
+
+.pick-nothing {
+  padding: 24px;
+  color: var(--text-faint);
+  text-align: center;
+}
+
+/* The preview: the chosen note larger, beside the list, when there is room. */
+.pick-preview {
+  display: flex;
+  flex: 0 0 230px;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  overflow-y: auto;
+  border-left: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg) 40%, var(--bg-alt));
+}
+
+@media (max-width: 720px) {
+  .pick-preview {
+    display: none;
+  }
+}
+
+.pick-preview-cover {
+  overflow: hidden;
+  border-radius: var(--radius-l);
+  background: var(--bg-hover);
+  aspect-ratio: 16 / 10;
+}
+
+.pick-preview-cover .pick-img {
+  display: block;
+}
+
+.pick-preview-title {
+  font-size: 1.05em;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.pick-preview-used {
+  color: var(--accent);
+  font-size: 0.84em;
+}
+
+.pick-preview-props {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 10px;
+  font-size: 0.86em;
+}
+
+.pick-preview-name {
+  color: var(--text-faint);
+}
+
+.pick-preview-props .pick-cell {
+  white-space: normal;
+}
+
+.pick-preview-text {
+  color: var(--text-muted);
+  font-size: 0.84em;
+  line-height: 1.45;
+}
+
+.pick-preview-empty {
+  margin: auto;
+  color: var(--text-faint);
+  font-size: 0.86em;
+}
+
+.pick-foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--border);
+  color: var(--text-faint);
+  font-size: 0.78em;
+}
+
+.pick-open {
+  color: var(--text-muted);
+}
+
+.pick-open:hover {
+  color: var(--accent);
+}
