@@ -1,4 +1,4 @@
-import type { DirListing, ExternalPluginInfo, RemoteEvent, Tier, VaultEntry, VaultInfo } from '../../shared/protocol'
+import type { SemanticRequest, SemanticResult, DirListing, ExternalPluginInfo, RemoteEvent, Tier, VaultEntry, VaultInfo } from '../../shared/protocol'
 import { cardOfHtml, youtubeCard, type Card } from '../../shared/cards'
 import { desktop } from './desktop'
 import { Events } from './events'
@@ -337,6 +337,10 @@ export class Vault extends Events<VaultEvents> {
   /** Every way the server has to a page, tried one by one: for finding out why a page does not open for it. */
   async netCheck(address: string): Promise<{ build: string; platform: string; steps: { step: string; ok: boolean; ms: number; result: string }[] }> {
     return (await request(`/api/net-check?url=${encodeURIComponent(address)}`)).json()
+  }
+
+  async searchSemantic(body: SemanticRequest, signal?: AbortSignal): Promise<SemanticResult> {
+    return (await request('/api/search/semantic', { ...json(body), signal })).json()
   }
 
   /** What the server's search of the notes' text says of the typed words (server/search.ts); the page keeps the rest of the search. */

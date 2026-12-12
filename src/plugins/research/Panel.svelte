@@ -2,6 +2,7 @@
   import { plural, watch, type App } from '../../api'
   import { candidates, collect, context, pageSize, title } from './collect'
   import { extract, matcher, type Passage, type Side } from './extract'
+  import { archive, semanticResults, compare } from './meaning.svelte'
   import { tabs, same, type Card, type Notebook } from './notebook.svelte'
 
   let { app, book }: { app: App; book: Notebook } = $props()
@@ -13,7 +14,17 @@
   const index = watch(app.metadata, ['resolved', 'changed'], () => ({}), { shown, quiet: true, calm: 300 })
   const script = $derived(book.pinned || (active.current.endsWith('.md') ? active.current : ''))
   const query = $derived(book.query.trim())
+  // svelte-ignore state_referenced_locally
+  const meaning = semanticResults(app)
+  const videos = $derived(book.tab === 'Ролики')
+  const folders = $derived(book.folders.split('\n').map(f => f.trim().replace(/^\/+|\/+$/g, '')).filter(Boolean))
   let visible = $state(false)
+  const selection = $derived.by(() => {
+    if (!videos || !visible) return undefined
+    void index.current
+    return JSON.stringify(archive(app, folders.length ? folders : ['Done']))
+  })
+  const phrase = $derived(query || (book.cursor.file === script ? book.cursor.text : ''))
   $effect(() => {
     const observer = new IntersectionObserver(([entry]) => visible = entry.isIntersecting)
     observer.observe(root)
@@ -23,7 +34,7 @@
   // Keep the search stable while the author edits prose without changing links.
   const key = $derived.by(() => {
     void index.current
-    return visible && script ? JSON.stringify(context(app, script, query)) : ''
+    return visible && script && !book.semantic ? JSON.stringify(context(app, script, query)) : ''
   })
   let sources = $state.raw<string[]>([])
   let rows = $state.raw<Passage[]>([])
@@ -32,6 +43,11 @@
   let busy = $state(false)
   let failed = $state(false)
   let retry = $state(0)
+  $effect(() => {
+    void retry
+    if (!visible || !book.semantic || !script) return
+    return meaning.request(phrase, script, selection ? JSON.parse(selection) : undefined)
+  })
   let more = () => {}
   $effect(() => {
     void retry
@@ -99,8 +115,14 @@
     const list = cards.filter(c => c.argument)
     return [...list, ...entries.filter(r => r.side && !list.some(c => same(c, r)))]
   })
+  let broader = $state(false)
+  const ranked = $derived(meaning.answer?.matches ?? [])
+  // E5 scores are rankings, not probabilities. Let the reader expand the long tail.
+  const close = $derived(ranked.filter(hit => hit.score >= (videos ? 0.8 : 0.75)))
   const results = $derived.by((): Card[] => {
     switch (book.tab) {
+      case 'По смыслу':
+      case 'Ролики': return broader ? ranked : close
       case 'Упоминания': return entries.filter(r => r.mention)
       case 'Аргументы': return args.filter(c => side === 'Все' || (c.argument ?? c.side) === side)
       case 'Хронология': return entries.filter(r => r.year).sort((a,b) => (parseInt(a.year!) || Infinity) - (parseInt(b.year!) || Infinity))
@@ -114,7 +136,9 @@
   $effect(() => {
     void book.tab
     void key
+    void phrase
     void side
+    broader = false
     limit = 30
     scroll?.scrollTo(0, 0)
   })
@@ -145,8 +169,13 @@
         <button class="name" title={script} onclick={() => app.workspace.openFile(script)}>{title(script)}</button>
         <button class:on={!!book.pinned} onclick={() => book.togglePin()}>{book.pinned ? 'Открепить' : 'Закрепить'}</button>
       </div>
-      <div class="line">
-        <input type="search" aria-label="Тема исследования" placeholder="Тема или имя персонажа" maxlength="100" bind:value={book.query}/>
+      <div class="line" class:writing={book.semantic}>
+        {#if book.semantic}
+          <textarea aria-label="Тема исследования" rows="2" placeholder="Запрос или абзац у курсора" maxlength="700" bind:value={book.query} oninput={event => { if (!event.currentTarget.value) book.capture() }}></textarea>
+          {#if query}<button title="Вернуться к тексту у курсора" onclick={() => { book.query = ''; book.capture() }}>Сбросить</button>{/if}
+        {:else}
+          <input type="search" aria-label="Тема исследования" placeholder="Тема или имя персонажа" maxlength="100" bind:value={book.query}/>
+        {/if}
         <button title="Искать выделенный текст" onclick={() => book.searchSelection()}>Из текста</button>
       </div>
       {#if book.pinned && active.current !== script}
@@ -157,7 +186,10 @@
           <button class:on={book.tab === tab} aria-pressed={book.tab === tab} onclick={() => book.show(tab)}>{tab}{tab === 'Детали' && remaining ? ' · ' + remaining : ''}</button>
         {/each}
       </nav>
-      {#if book.tab === 'Аргументы'}
+      {#if book.semantic}
+        {#if videos}<div class="scope" title="Папки и заметки со ссылкой на одноимённую базу. Черновики пропускаются.">Архив · {folders.join(', ') || 'Done'}</div>{/if}
+        {#if !query}<div class="context" title={phrase}>{phrase || 'Поставьте курсор в абзац или введите запрос'}</div>{/if}
+      {:else if book.tab === 'Аргументы'}
         <div class="line">
           {#each ['Все', 'За', 'Против'] as option}
             <button class:on={side === option} onclick={() => side = option as typeof side}>{option} · {args.filter(c => option === 'Все' || (c.argument ?? c.side) === option).length}</button>
@@ -169,14 +201,21 @@
     </header>
     <div class="results" bind:this={scroll}>
       <div class="line info">
+        {#if book.semantic}
+          <span>{#if meaning.loading}Ищу по смыслу…{:else if meaning.answer && !meaning.error}
+            {plural(meaning.answer.notes, ['заметка','заметки','заметок'])} · {meaning.answer.ready < meaning.answer.total ? 'Индекс ' + meaning.answer.ready + ' из ' + meaning.answer.total : plural(meaning.answer.total, ['фрагмент','фрагмента','фрагментов'])}
+          {:else}Локальный поиск{/if}</span>
+        {:else}
         <span>{busy ? 'Ищу…' : 'Заметок ' + processed + ' из ' + sources.length + ' · Строк ' + results.length}</span>
+        {/if}
         <button title="Обновить результаты" onclick={() => retry++}>Обновить</button>
       </div>
+      {#if book.semantic && meaning.error}<p role="alert">{meaning.error}</p>{/if}
       {#if failed || missing}<p role="alert">{failed ? 'Поиск недоступен.' : 'Не удалось прочитать заметок · ' + missing} Попробуйте обновить.</p>{/if}
       {#if processed < sources.length && !busy && !failed}
         <button class="more" onclick={() => more()}>Проверить ещё {plural(Math.min(pageSize, sources.length - processed), ['заметку', 'заметки', 'заметок'])}</button>
       {/if}
-      {#each results.slice(0, limit) as row}
+      {#each results.slice(0, limit) as row, position}
         {@const card = cards.find(c => same(c, row))}
         <article>
           <div class="line">
@@ -184,6 +223,10 @@
             {#if card?.argument || row.side}<b>{card?.argument ?? row.side}</b>{/if}
             <button class="name source" title={row.file} onclick={() => jump(row)}>{title(row.file)} · {row.line + 1}</button>
           </div>
+          {#if videos && position < close.length}
+            {@const label = compare(phrase, row.text)}
+            <small class:check={label !== 'Близкая тема'}>{label}</small>
+          {/if}
           {#if book.tab === 'Факты' && !row.fact}<small>Выдержка из заметки</small>{/if}
           <div class="body">{row.text}</div>
           <div class="actions">
@@ -204,7 +247,11 @@
           </div>
         </article>
       {:else}
-        {#if !busy}
+        {#if book.semantic}
+          {#if !meaning.loading && !meaning.error && phrase}
+            <p>{!meaning.answer?.notes && videos ? 'В архиве нет других заметок. Укажите папки в настройках «Исследования».' : meaning.answer?.total ? (meaning.answer.ready < meaning.answer.total ? 'Ищу близкие фрагменты…' : 'Близких совпадений не найдено.') : 'Для сравнения пока нет текста.'}</p>
+          {/if}
+        {:else if !busy && book.tab !== 'Ролики' && book.tab !== 'По смыслу'}
           <p>{({
             'Факты': 'Добавьте ссылку на источник или строку «Факт: …». Здесь появятся также выдержки из связанных заметок.',
             'Упоминания': 'Совпадений без ссылки пока нет. Поиск учитывает название и псевдонимы. Можно ввести другую фразу.',
@@ -214,6 +261,9 @@
           })[book.tab]}</p>
         {/if}
       {/each}
+      {#if book.semantic && ranked.length > close.length}
+        <button class="more" onclick={() => broader = !broader}>{broader ? 'Скрыть менее похожие' : 'Менее похожие · ' + (ranked.length - close.length)}</button>
+      {/if}
       {#if results.length > limit}<button class="more" onclick={() => limit += 30}>Ещё строки · {results.length - limit}</button>{/if}
     </div>
   {:else}
@@ -236,8 +286,13 @@
   .on { background:color-mix(in srgb,var(--accent) 13%,transparent) }
   .name { flex:1; text-align:left; overflow:hidden; text-overflow:ellipsis; font-size:13px; font-weight:600; color:var(--text) }
   .source,b,.more { font-size:12px; color:var(--accent) }
-  input[type=search] { flex:1; min-width:0; padding:6px; border:1px solid var(--border); border-radius:var(--radius-m); background:var(--bg); color:var(--text) }
+  .writing { flex-wrap:wrap }
+  .writing textarea { flex-basis:100%; width:100%; resize:vertical; font:inherit; line-height:1.4 }
+  input[type=search],textarea { flex:1; min-width:0; padding:6px; border:1px solid var(--border); border-radius:var(--radius-m); background:var(--bg); color:var(--text) }
   article { padding:9px 0 }
+  .context { color:var(--text-muted); padding:3px 8px; border-left:2px solid var(--accent); display:-webkit-box; line-clamp:3; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere }
+  .scope,small { padding:0 6px; font-size:12px }
+  .check { color:var(--accent); font-weight:600 }
   .body { white-space:pre-wrap }
   .body,p { line-height:1.55; overflow-wrap:anywhere; margin:4px 6px 7px; user-select:text }
   p { color:var(--text-muted); margin:12px }

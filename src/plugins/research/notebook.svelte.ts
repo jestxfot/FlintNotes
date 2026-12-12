@@ -1,7 +1,7 @@
 import type { App } from '../../api'
 import type { Passage, Side } from './extract'
 
-export const tabs = ['Факты', 'Упоминания', 'Аргументы', 'Хронология', 'Детали'] as const
+export const tabs = ['Факты', 'Упоминания', 'Аргументы', 'Хронология', 'Детали', 'По смыслу', 'Ролики'] as const
 export type Tab = typeof tabs[number]
 export interface Card extends Passage { used?: boolean; argument?: Side; saved?: boolean }
 export const same = (a: Passage, b: Passage) => a.file === b.file && a.text === b.text
@@ -11,6 +11,20 @@ export class Notebook {
   tab = $state<Tab>('Факты')
   query = $state('')
   pinned = $state('')
+  cursor = $state.raw({ file: '', text: '' })
+  folders = $state('Done')
+  get semantic() { return this.tab === 'По смыслу' || this.tab === 'Ролики' }
+
+  capture() {
+    const { active, activeEditor } = this.app.workspace
+    if (!activeEditor || !active?.path.endsWith('.md') || (this.pinned && this.pinned !== active.path)) return
+    const { doc, selection } = activeEditor.state
+    const { from, to } = selection.main
+    const line = doc.lineAt(from)
+    const start = from === to ? Math.max(line.from, from - 350) : from
+    const end = Math.min(start + 700, from === to ? line.to : to)
+    this.cursor = { file: active.path, text: doc.sliceString(start, end).trim() }
+  }
   cards = $state.raw<Record<string, Card[]>>({})
   constructor(private app: App) {
     this.cards = app.state.get('research-cards', {})
@@ -58,11 +72,12 @@ export class Notebook {
     const state = this.app.workspace.activeEditor?.state
     if (!state || state.selection.main.empty) return this.app.notice('Выделите имя или фразу в редакторе')
     const { from, to } = state.selection.main
-    this.show('Упоминания', state.sliceDoc(from, Math.min(to, from + 100)).split('\n')[0].trim())
+    this.show(this.semantic ? this.tab : 'Упоминания', state.sliceDoc(from, Math.min(to, from + (this.semantic ? 700 : 100))).replace(/\s+/g,' ').trim())
   }
 
   show(tab: Tab, query?: string) {
     this.tab = tab
+    if (this.semantic) this.capture()
     if (query !== undefined) this.query = query
     this.app.panels.reveal('research')
   }

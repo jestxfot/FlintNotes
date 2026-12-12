@@ -79,3 +79,17 @@ export interface ExternalPluginInfo {
   version?: string
   author?: string
 }
+
+export interface SemanticRequest {
+  query: string
+  exclude: string
+  /** Omit to search the whole vault. An empty selection never falls back to all notes. */
+  files?: string[]
+}
+export interface SemanticResult {
+  ready: number
+  total: number
+  notes: number
+  matches: { file: string; line: number; text: string; score: number }[]
+  unavailable?: boolean
+}

@@ -24,6 +24,7 @@ import { checkWay, chooseProxy, computerProxy, describe, parseProxy, viaProxy, w
 import { decide } from './policy'
 import { keptTrees, limiter } from './kept'
 import { Outbox } from './outbox'
+import { semanticSearch } from './semantic'
 import { NoteStore } from './search'
 import { Perf } from './perf'
 import { PhoneReminders } from './reminders'
@@ -425,6 +426,16 @@ api.post('/texts', async (c) => {
   const body = (await c.req.json().catch(() => null)) as { paths?: unknown } | null
   if (!Array.isArray(body?.paths) || body.paths.length > 500 || body.paths.some((one) => typeof one !== 'string')) throw new HTTPException(400, { message: 'Нужны пути заметок' })
   return c.json(await storeOf(root()).pick(body.paths as string[]))
+})
+
+api.post('/search/semantic', async c => {
+  const body = await c.req.json().catch(() => null)
+  if (typeof body?.query !== 'string' || !body.query.trim() || body.query.length > 800 ||
+      typeof body.exclude !== 'string' || (body.files !== undefined && (!Array.isArray(body.files) || body.files.length > 50000 ||
+      body.files.some((file: unknown) => typeof file !== 'string' || file.length > 4096)))) {
+    throw new HTTPException(400, { message: 'Укажите текст и область поиска' })
+  }
+  return c.json(await semanticSearch(root(), storeOf(root()), body))
 })
 
 // What the notes' text says of the typed words (the page keeps the titles, tags and the rest to itself). Two steps: for each

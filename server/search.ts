@@ -140,6 +140,12 @@ export class NoteStore {
     this.tokens.delete(file)
   }
 
+  /** The worker compares against the last text sent, without another disk walk or a copy of the vault. */
+  async snapshot(): Promise<ReadonlyMap<string, string>> {
+    await this.load()
+    return this.texts
+  }
+
   /** Every note with its text, for the page reading the vault at start: handed over in batches, as they are read the first time. */
   async all(each: (batch: [string, string][]) => Promise<void>): Promise<void> {
     if (!this.texts.size && !this.loading) return this.load(each)
