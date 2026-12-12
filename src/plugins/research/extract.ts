@@ -10,6 +10,7 @@ export interface Passage {
   mention?: boolean
   fact?: boolean
   detail?: boolean
+  level?: number
 }
 
 export function matcher(names: string[]) {
@@ -33,7 +34,7 @@ function eventYear(text: string) {
 interface Section { level: number; side?: Side; timeline: boolean; facts: boolean }
 
 /** Zero-based lines keep the source jump independent of formatting in the panel. */
-export function extract(file: string, markdown: string, names: RegExp | null, related: boolean): Passage[] {
+export function extract(file: string, markdown: string, names: RegExp | null, related: boolean, all = false): Passage[] {
   const lines = markdown.split('\n')
   const rows: Passage[] = []
   const stack: Section[] = []
@@ -68,7 +69,7 @@ export function extract(file: string, markdown: string, names: RegExp | null, re
     const mention = !!names?.test(text.replace(linkOrCode, ' '))
     const linked = !!names?.test(text.replace(/`[^`]*`|https?:\/\/\S+/gi, ' '))
     const relevant = related || linked
-    const side = /^за\s*:/i.test(text) ? 'За' : /^против\s*:/i.test(text) ? 'Против' : parent?.side
+    const side = /^ответ\s*:/i.test(text) ? undefined : /^за\s*:/i.test(text) ? 'За' : /^против\s*:/i.test(text) ? 'Против' : parent?.side
     const event = /^событие\s*:/i.test(text) || (parent?.timeline && (level || /^[-*]\s|^\|/.test(raw)) && !/^\|\s*(год|дата|событие)\s*\|/i.test(raw))
     const year = event ? eventYear(text.replace(/^событие\s*:\s*/i, '')) : undefined
     const fact = /^факт\s*:/i.test(text) || /^\[[КПМТЦ]\]/i.test(text) || (!level && parent?.facts)
@@ -84,8 +85,8 @@ export function extract(file: string, markdown: string, names: RegExp | null, re
     }
     const sample = preview && !level && !raw.startsWith('|') && text.length > 10
     if (sample) preview = false
-    if (relevant && (sample || linked || fact || side || year || detail)) {
-      rows.push({ file, line, text, mention, fact, side, year, detail })
+    if (all || (relevant && (sample || linked || fact || side || year || detail))) {
+      rows.push({ file, line, text, mention, fact, side, year, detail, level })
     }
   }
   return rows

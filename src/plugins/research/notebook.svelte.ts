@@ -11,9 +11,20 @@ export class Notebook {
   tab = $state<Tab>('Факты')
   query = $state('')
   pinned = $state('')
+  local = $state(false)
   cursor = $state.raw({ file: '', text: '' })
   folders = $state('Done')
   get semantic() { return this.tab === 'По смыслу' || this.tab === 'Ролики' }
+
+  fromNote(tab: Tab) {
+    const { active, activeEditor } = this.app.workspace
+    if (!active?.path.endsWith('.md') || !activeEditor) return this.app.notice('Откройте заметку')
+    const question = activeEditor.state.doc.toString().match(/^> +(.+)$/m)?.[1]?.trim()
+    if (tab !== 'Факты' && !question) return this.app.notice('Напишите вопрос отдельной строкой со знаком > в начале')
+    this.pinned = ''
+    this.local = tab === 'Факты'
+    this.show(tab, this.local ? '' : question!.slice(0, 700))
+  }
 
   capture() {
     const { active, activeEditor } = this.app.workspace
@@ -76,6 +87,7 @@ export class Notebook {
   }
 
   show(tab: Tab, query?: string) {
+    if (tab === 'Упоминания') this.local = false
     this.tab = tab
     if (this.semantic) this.capture()
     if (query !== undefined) this.query = query

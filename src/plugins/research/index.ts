@@ -2,6 +2,8 @@ import { mount, unmount } from 'svelte'
 import { cm, Plugin } from '../../api'
 import { Notebook, tabs } from './notebook.svelte'
 import Panel from './Panel.svelte'
+import Desk from './Desk.svelte'
+import { modes, type Mode } from './review'
 
 export default class Research extends Plugin {
   onload() {
@@ -27,6 +29,29 @@ export default class Research extends Plugin {
         return () => void unmount(panel)
       },
     })
+    this.addCommand({ id: 'local', name: 'Разобрать только открытую заметку', callback: () => book.fromNote('Факты') })
+    this.addCommand({ id: 'question', name: 'Найти по смыслу вопрос из цитаты', callback: () => book.fromNote('По смыслу') })
+    this.addCommand({ id: 'recall', name: 'Найти в роликах вопрос из цитаты', callback: () => book.fromNote('Ролики') })
+    let close: (() => void) | undefined
+    const open = async (initial: Mode) => {
+      const file = app.workspace.active?.path
+      if (!file?.endsWith('.md')) return app.notice('Откройте заметку для разбора')
+      const text = app.workspace.activeEditor?.state.doc.toString() ?? await app.metadata.read(file)
+      if (text === undefined || app.workspace.active?.path !== file) return
+      close?.()
+      const target = document.body.appendChild(document.createElement('div'))
+      const dispose = () => {
+        if (close === dispose) close = undefined
+        void unmount(instance)
+        target.remove()
+      }
+      const instance = mount(Desk, { target, props: { app, book, file, text, initial, onclose: dispose } })
+      close = dispose
+    }
+    this.register(() => close?.())
+    for (const [id,label] of Object.entries(modes)) {
+      this.addCommand({ id, name: 'Исследование · ' + label, scope: 'note', callback: () => void open(id as Mode) })
+    }
     const ids = ['facts', 'mentions', 'arguments', 'timeline', 'details', 'semantic', 'videos']
     tabs.forEach((tab, i) => this.addCommand({ id: ids[i], name: 'Исследование · ' + tab, callback: () => book.show(tab) }))
     this.addCommand({ id: 'pin', name: 'Закрепить или открепить сценарий', callback: () => book.togglePin() })
@@ -35,7 +60,7 @@ export default class Research extends Plugin {
       id: 'selection', name: 'Найти упоминания выделенного текста',
       scope: 'note', callback: () => book.searchSelection(),
     })
-    for (const [id, label] of Object.entries({ fact: 'Факт', pro: 'За', con: 'Против', event: 'Событие', detail: 'Деталь' })) {
+    for (const [id, label] of Object.entries({ claim: 'Тезис', hypothesis: 'Гипотеза', answer: 'Ответ', fact: 'Факт', pro: 'За', con: 'Против', event: 'Событие', detail: 'Деталь' })) {
       this.addInsertCommand('insert-' + id, 'Исследование · Вставить «' + label + '»', '- ' + label + ': |')
     }
   }

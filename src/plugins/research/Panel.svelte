@@ -3,6 +3,7 @@
   import { candidates, collect, context, pageSize, title } from './collect'
   import { extract, matcher, type Passage, type Side } from './extract'
   import { archive, semanticResults, compare } from './meaning.svelte'
+  import { clean, used as isUsed } from './review'
   import { tabs, same, type Card, type Notebook } from './notebook.svelte'
 
   let { app, book }: { app: App; book: Notebook } = $props()
@@ -34,7 +35,7 @@
   // Keep the search stable while the author edits prose without changing links.
   const key = $derived.by(() => {
     void index.current
-    return visible && script && !book.semantic ? JSON.stringify(context(app, script, query)) : ''
+    return visible && script && !book.semantic && !book.local ? JSON.stringify(context(app, script, query)) : ''
   })
   let sources = $state.raw<string[]>([])
   let rows = $state.raw<Passage[]>([])
@@ -89,16 +90,26 @@
   const scriptText = $derived.by(() => {
     void index.current
     void processed
-    return visible && script ? app.metadata.text(script) : undefined
+    if (!visible || !script) return undefined
+    if (script === active.current && app.workspace.activeEditor) return app.workspace.activeEditor.state.doc.toString()
+    return app.metadata.text(script)
   })
   const entries = $derived.by(() => {
+    if (book.local && !book.semantic && scriptText !== undefined) return extract(script, scriptText, null, true)
     if (scriptText === undefined || !key) return rows
     const ctx: ReturnType<typeof context> = JSON.parse(key)
     const own = ctx.subject === script
     const here = extract(script, scriptText, own ? null : matcher(ctx.names), true)
     return [...here, ...rows.filter(r => r.file !== script)]
   })
-  const cards = $derived(book.cards[script] ?? [])
+  $effect(() => {
+    if (visible && script && book.local && !book.semantic && scriptText === undefined) {
+      let alive = true
+      void app.metadata.read(script).then(() => { if (alive) processed = 1 })
+      return () => { alive = false }
+    }
+  })
+  const cards = $derived((book.cards[script] ?? []).filter(card => !book.local || book.semantic || card.file === script))
   const details = $derived.by(() => {
     const list = cards.filter(c => c.saved)
     for (const row of entries) {
@@ -107,7 +118,7 @@
     }
     return list
   })
-  const used = (row: Card) => row.used ?? (row.file !== script && row.text.length >= 12 && !!scriptText?.includes(row.text))
+  const used = (row: Card) => isUsed(row,script,scriptText ?? '')
   const remaining = $derived(details.filter(c => !used(c)).length)
   let includeUsed = $state(false)
   let side = $state<Side | 'Все'>('Все')
@@ -169,6 +180,7 @@
         <button class="name" title={script} onclick={() => app.workspace.openFile(script)}>{title(script)}</button>
         <button class:on={!!book.pinned} onclick={() => book.togglePin()}>{book.pinned ? 'Открепить' : 'Закрепить'}</button>
       </div>
+      {#if !book.local || book.semantic}
       <div class="line" class:writing={book.semantic}>
         {#if book.semantic}
           <textarea aria-label="Тема исследования" rows="2" placeholder="Запрос или абзац у курсора" maxlength="700" bind:value={book.query} oninput={event => { if (!event.currentTarget.value) book.capture() }}></textarea>
@@ -178,6 +190,7 @@
         {/if}
         <button title="Искать выделенный текст" onclick={() => book.searchSelection()}>Из текста</button>
       </div>
+      {/if}
       {#if book.pinned && active.current !== script}
         <button class="more" onclick={() => book.saveSelection()}>+ Выделение в детали сценария</button>
       {/if}
@@ -186,6 +199,16 @@
           <button class:on={book.tab === tab} aria-pressed={book.tab === tab} onclick={() => book.show(tab)}>{tab}{tab === 'Детали' && remaining ? ' · ' + remaining : ''}</button>
         {/each}
       </nav>
+      {#if active.current === script}
+        <div class="line desk-actions">
+          <button onclick={() => app.commands.run('research:check')}>Проверка</button>
+          <button onclick={() => app.commands.run('research:compare')}>Версии</button>
+          <button onclick={() => app.commands.run('research:board')}>Доска</button>
+        </div>
+      {/if}
+      {#if !book.semantic && book.tab !== 'Упоминания'}
+        <label><input type="checkbox" bind:checked={book.local}/> Только эта заметка</label>
+      {/if}
       {#if book.semantic}
         {#if videos}<div class="scope" title="Папки и заметки со ссылкой на одноимённую базу. Черновики пропускаются.">Архив · {folders.join(', ') || 'Done'}</div>{/if}
         {#if !query}<div class="context" title={phrase}>{phrase || 'Поставьте курсор в абзац или введите запрос'}</div>{/if}
@@ -205,6 +228,7 @@
           <span>{#if meaning.loading}Ищу по смыслу…{:else if meaning.answer && !meaning.error}
             {plural(meaning.answer.notes, ['заметка','заметки','заметок'])} · {meaning.answer.ready < meaning.answer.total ? 'Индекс ' + meaning.answer.ready + ' из ' + meaning.answer.total : plural(meaning.answer.total, ['фрагмент','фрагмента','фрагментов'])}
           {:else}Локальный поиск{/if}</span>
+        {:else if book.local}<span>В заметке · {results.length}</span>
         {:else}
         <span>{busy ? 'Ищу…' : 'Заметок ' + processed + ' из ' + sources.length + ' · Строк ' + results.length}</span>
         {/if}
@@ -228,7 +252,7 @@
             <small class:check={label !== 'Близкая тема'}>{label}</small>
           {/if}
           {#if book.tab === 'Факты' && !row.fact}<small>Выдержка из заметки</small>{/if}
-          <div class="body">{row.text}</div>
+          <div class="body">{book.local && !book.semantic ? clean(row.text) : row.text}</div>
           <div class="actions">
             {#if book.tab === 'Детали'}
               <label><input type="checkbox" checked={used(row)} onchange={() => book.update(script, row, { used: !used(row) })}/> Использовано</label>
@@ -286,6 +310,8 @@
   .on { background:color-mix(in srgb,var(--accent) 13%,transparent) }
   .name { flex:1; text-align:left; overflow:hidden; text-overflow:ellipsis; font-size:13px; font-weight:600; color:var(--text) }
   .source,b,.more { font-size:12px; color:var(--accent) }
+  .desk-actions { border-top:1px solid var(--border);padding-top:5px;flex-wrap:wrap }
+  .desk-actions button {color:var(--accent)}
   .writing { flex-wrap:wrap }
   .writing textarea { flex-basis:100%; width:100%; resize:vertical; font:inherit; line-height:1.4 }
   input[type=search],textarea { flex:1; min-width:0; padding:6px; border:1px solid var(--border); border-radius:var(--radius-m); background:var(--bg); color:var(--text) }
