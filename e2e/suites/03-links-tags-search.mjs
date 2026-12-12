@@ -34,11 +34,14 @@ export async function run(t) {
   ok('tags rendered as pills', (await count('.lp-tag')) === 2)
   const tabTitles = await page.locator('aside.left .widget-tab').evaluateAll((tabs) => tabs.map((tab) => tab.title))
   ok('file list stays the first sidebar tab', tabTitles[0] === 'Файлы' && [...tabTitles].sort().join() === ['Поиск', 'Теги', 'Файлы'].join(), JSON.stringify(tabTitles))
+  // The paths come from the index first, then the panel requests the lines from the server.
+  await page.locator('aside.right .backlinks .line', { hasText: 'Back to [[A]]' }).waitFor()
   ok('backlinks of A', /Обратные ссылки\s*2/i.test(await backlinks()) && (await backlinks()).includes('Back to [[A]]') && (await backlinks()).includes('links [[A]] and [[B#B]]'), await backlinks())
 
   await page.locator(`${leaf} .lp-wikilink`, { hasText: /^B$/ }).click()
   await wait(600)
   ok('click on wikilink opens note', (await t.activeTab()) === 'B')
+  await page.locator('aside.right .backlinks .line', { hasText: 'See [[B]]' }).waitFor()
   ok('backlinks follow the active note', (await backlinks()).includes('See [[B]]'), await backlinks())
   await page.locator('aside.right .line', { hasText: 'links [[A]]' }).click()
   await wait(500)

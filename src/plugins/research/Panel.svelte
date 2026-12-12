@@ -1,0 +1,245 @@
+<script lang="ts">
+  import { plural, watch, type App } from '../../api'
+  import { candidates, collect, context, pageSize, title } from './collect'
+  import { extract, matcher, type Passage, type Side } from './extract'
+  import { tabs, same, type Card, type Notebook } from './notebook.svelte'
+
+  let { app, book }: { app: App; book: Notebook } = $props()
+  let root: HTMLElement
+  const shown = () => root
+  // svelte-ignore state_referenced_locally
+  const active = watch(app.workspace, ['active-change', 'layout-change'], () => app.workspace.active?.path ?? '', { shown })
+  // svelte-ignore state_referenced_locally
+  const index = watch(app.metadata, ['resolved', 'changed'], () => ({}), { shown, quiet: true, calm: 300 })
+  const script = $derived(book.pinned || (active.current.endsWith('.md') ? active.current : ''))
+  const query = $derived(book.query.trim())
+  let visible = $state(false)
+  $effect(() => {
+    const observer = new IntersectionObserver(([entry]) => visible = entry.isIntersecting)
+    observer.observe(root)
+    return () => observer.disconnect()
+  })
+
+  // Keep the search stable while the author edits prose without changing links.
+  const key = $derived.by(() => {
+    void index.current
+    return visible && script ? JSON.stringify(context(app, script, query)) : ''
+  })
+  let sources = $state.raw<string[]>([])
+  let rows = $state.raw<Passage[]>([])
+  let processed = $state(0)
+  let missing = $state(0)
+  let busy = $state(false)
+  let failed = $state(false)
+  let retry = $state(0)
+  let more = () => {}
+  $effect(() => {
+    void retry
+    const id = key
+    rows = []
+    sources = []
+    processed = missing = 0
+    failed = false
+    busy = !!id
+    if (!id) return
+    const ctx: ReturnType<typeof context> = JSON.parse(id)
+    const controller = new AbortController()
+    const { signal } = controller
+    async function load(first: boolean) {
+      busy = true
+      try {
+        if (first) {
+          const files = await candidates(app, ctx, signal)
+          signal.throwIfAborted()
+          sources = files
+        }
+        const batch = sources.slice(processed, processed + pageSize)
+        const result = await collect(app, ctx, batch, signal)
+        signal.throwIfAborted()
+        rows = [...rows, ...result.rows]
+        processed += batch.length
+        missing += result.missing
+      } catch {
+        if (!signal.aborted) failed = true
+      } finally {
+        if (!signal.aborted) busy = false
+      }
+    }
+    more = () => void load(false)
+    const timer = setTimeout(() => void load(true), 280)
+    return () => { clearTimeout(timer); controller.abort() }
+  })
+
+  const scriptText = $derived.by(() => {
+    void index.current
+    void processed
+    return visible && script ? app.metadata.text(script) : undefined
+  })
+  const entries = $derived.by(() => {
+    if (scriptText === undefined || !key) return rows
+    const ctx: ReturnType<typeof context> = JSON.parse(key)
+    const own = ctx.subject === script
+    const here = extract(script, scriptText, own ? null : matcher(ctx.names), true)
+    return [...here, ...rows.filter(r => r.file !== script)]
+  })
+  const cards = $derived(book.cards[script] ?? [])
+  const details = $derived.by(() => {
+    const list = cards.filter(c => c.saved)
+    for (const row of entries) {
+      if (!row.detail || list.some(c => same(c, row))) continue
+      list.push(cards.find(c => same(c, row)) ?? row)
+    }
+    return list
+  })
+  const used = (row: Card) => row.used ?? (row.file !== script && row.text.length >= 12 && !!scriptText?.includes(row.text))
+  const remaining = $derived(details.filter(c => !used(c)).length)
+  let includeUsed = $state(false)
+  let side = $state<Side | 'Все'>('Все')
+  const args = $derived.by((): Card[] => {
+    const list = cards.filter(c => c.argument)
+    return [...list, ...entries.filter(r => r.side && !list.some(c => same(c, r)))]
+  })
+  const results = $derived.by((): Card[] => {
+    switch (book.tab) {
+      case 'Упоминания': return entries.filter(r => r.mention)
+      case 'Аргументы': return args.filter(c => side === 'Все' || (c.argument ?? c.side) === side)
+      case 'Хронология': return entries.filter(r => r.year).sort((a,b) => (parseInt(a.year!) || Infinity) - (parseInt(b.year!) || Infinity))
+      case 'Детали': return details.filter(c => includeUsed || !used(c))
+      default: return entries.filter(r => r.fact || (r.file !== script && !r.side && !r.year && !r.detail))
+        .sort((a,b) => Number(!!b.fact) - Number(!!a.fact))
+    }
+  })
+  let limit = $state(30)
+  let scroll = $state<HTMLElement>()
+  $effect(() => {
+    void book.tab
+    void key
+    void side
+    limit = 30
+    scroll?.scrollTo(0, 0)
+  })
+  function jump(row: Passage) {
+    if (!app.vault.get(row.file)) return app.notice('Источник больше не найден')
+    if (row.file !== script) book.pinned = script
+    const text = app.metadata.text(row.file)
+    const at = text?.indexOf(row.text)
+    const line = text && at !== undefined && at >= 0 && text.indexOf(row.text, at + 1) < 0
+      ? text.slice(0, at).split('\n').length - 1 : row.line
+    app.workspace.openFile(row.file, { line, newTab: row.file !== active.current })
+  }
+  function insert(row: Card) {
+    const editor = app.workspace.activeEditor
+    if (!editor || editor.state.readOnly || app.workspace.active?.path !== script) return app.notice('Откройте сценарий в режиме редактирования')
+    const anchor = editor.state.selection.main.head
+    const link = row.file === script ? '' : ' [[' + app.metadata.linkText(row.file, script) + ']]'
+    const insert = row.text + link
+    editor.dispatch({ changes: { from: anchor, insert }, selection: { anchor: anchor + insert.length }, scrollIntoView: true })
+    editor.focus()
+  }
+</script>
+
+<div class="research" bind:this={root}>
+  {#if script}
+    <header>
+      <div class="line">
+        <button class="name" title={script} onclick={() => app.workspace.openFile(script)}>{title(script)}</button>
+        <button class:on={!!book.pinned} onclick={() => book.togglePin()}>{book.pinned ? 'Открепить' : 'Закрепить'}</button>
+      </div>
+      <div class="line">
+        <input type="search" aria-label="Тема исследования" placeholder="Тема или имя персонажа" maxlength="100" bind:value={book.query}/>
+        <button title="Искать выделенный текст" onclick={() => book.searchSelection()}>Из текста</button>
+      </div>
+      {#if book.pinned && active.current !== script}
+        <button class="more" onclick={() => book.saveSelection()}>+ Выделение в детали сценария</button>
+      {/if}
+      <nav>
+        {#each tabs as tab}
+          <button class:on={book.tab === tab} aria-pressed={book.tab === tab} onclick={() => book.show(tab)}>{tab}{tab === 'Детали' && remaining ? ' · ' + remaining : ''}</button>
+        {/each}
+      </nav>
+      {#if book.tab === 'Аргументы'}
+        <div class="line">
+          {#each ['Все', 'За', 'Против'] as option}
+            <button class:on={side === option} onclick={() => side = option as typeof side}>{option} · {args.filter(c => option === 'Все' || (c.argument ?? c.side) === option).length}</button>
+          {/each}
+        </div>
+      {:else if book.tab === 'Детали'}
+        <label><input type="checkbox" bind:checked={includeUsed}/> Показать использованные · {details.length - remaining}</label>
+      {/if}
+    </header>
+    <div class="results" bind:this={scroll}>
+      <div class="line info">
+        <span>{busy ? 'Ищу…' : 'Заметок ' + processed + ' из ' + sources.length + ' · Строк ' + results.length}</span>
+        <button title="Обновить результаты" onclick={() => retry++}>Обновить</button>
+      </div>
+      {#if failed || missing}<p role="alert">{failed ? 'Поиск недоступен.' : 'Не удалось прочитать заметок · ' + missing} Попробуйте обновить.</p>{/if}
+      {#if processed < sources.length && !busy && !failed}
+        <button class="more" onclick={() => more()}>Проверить ещё {plural(Math.min(pageSize, sources.length - processed), ['заметку', 'заметки', 'заметок'])}</button>
+      {/if}
+      {#each results.slice(0, limit) as row}
+        {@const card = cards.find(c => same(c, row))}
+        <article>
+          <div class="line">
+            {#if row.year}<b>{row.year}</b>{/if}
+            {#if card?.argument || row.side}<b>{card?.argument ?? row.side}</b>{/if}
+            <button class="name source" title={row.file} onclick={() => jump(row)}>{title(row.file)} · {row.line + 1}</button>
+          </div>
+          {#if book.tab === 'Факты' && !row.fact}<small>Выдержка из заметки</small>{/if}
+          <div class="body">{row.text}</div>
+          <div class="actions">
+            {#if book.tab === 'Детали'}
+              <label><input type="checkbox" checked={used(row)} onchange={() => book.update(script, row, { used: !used(row) })}/> Использовано</label>
+            {/if}
+            {#if !row.detail}
+              <button class:on={card?.saved} onclick={() => book.update(script, row, { saved: !card?.saved })}>{card?.saved ? 'Убрать из деталей' : '+ Деталь'}</button>
+            {/if}
+            {#if book.tab !== 'Детали'}
+              {#each ['За', 'Против'] as vote}
+                <button class:on={card?.argument === vote} onclick={() => book.update(script, row, { argument: card?.argument === vote ? undefined : vote as Side })}>{vote}</button>
+              {/each}
+            {/if}
+            {#if active.current === script && row.file !== script}
+              <button title="Вставить текст со ссылкой в позицию курсора" onclick={() => insert(row)}>Вставить</button>
+            {/if}
+          </div>
+        </article>
+      {:else}
+        {#if !busy}
+          <p>{({
+            'Факты': 'Добавьте ссылку на источник или строку «Факт: …». Здесь появятся также выдержки из связанных заметок.',
+            'Упоминания': 'Совпадений без ссылки пока нет. Поиск учитывает название и псевдонимы. Можно ввести другую фразу.',
+            'Аргументы': 'Отметьте выдержку кнопкой «За» или «Против». Подойдут также строки «За: …» и «Против: …».',
+            'Хронология': 'Добавьте строку «Событие: 1983 — …» или раздел «Хронология» со списком событий.',
+            'Детали': details.length ? 'Все детали использованы.' : 'Нажмите «+ Деталь» на выдержке или добавьте строку «Деталь: …».',
+          })[book.tab]}</p>
+        {/if}
+      {/each}
+      {#if results.length > limit}<button class="more" onclick={() => limit += 30}>Ещё строки · {results.length - limit}</button>{/if}
+    </div>
+  {:else}
+    <p>Откройте сценарий или заметку с теорией.</p>
+  {/if}
+</div>
+
+<style>
+  .research { display:flex; flex-direction:column; flex:1; min-height:0; font-size:13px; overflow:auto }
+  header,.results { padding:8px 10px }
+  header,article { border-bottom:1px solid var(--border) }
+  header { display:grid; gap:8px; min-width:0 }
+  .results { overflow-y:auto; flex:1; min-height:100px }
+  .line,nav,.actions,label { display:flex; align-items:center; gap:4px }
+  nav,.actions { flex-wrap:wrap }
+  .line { justify-content:space-between }
+  small,button,label,.info { color:var(--text-muted); font-size:12px }
+  button { padding:4px 6px; border-radius:var(--radius-m); white-space:nowrap }
+  button:hover,.on { color:var(--accent); background:var(--bg-hover) }
+  .on { background:color-mix(in srgb,var(--accent) 13%,transparent) }
+  .name { flex:1; text-align:left; overflow:hidden; text-overflow:ellipsis; font-size:13px; font-weight:600; color:var(--text) }
+  .source,b,.more { font-size:12px; color:var(--accent) }
+  input[type=search] { flex:1; min-width:0; padding:6px; border:1px solid var(--border); border-radius:var(--radius-m); background:var(--bg); color:var(--text) }
+  article { padding:9px 0 }
+  .body { white-space:pre-wrap }
+  .body,p { line-height:1.55; overflow-wrap:anywhere; margin:4px 6px 7px; user-select:text }
+  p { color:var(--text-muted); margin:12px }
+  .more { width:100%; padding:8px; background:var(--bg-hover) }
+</style>
