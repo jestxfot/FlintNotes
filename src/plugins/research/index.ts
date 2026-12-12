@@ -30,6 +30,7 @@ export default class Research extends Plugin {
       },
     })
     this.addCommand({ id: 'local', name: 'Разобрать только открытую заметку', callback: () => book.fromNote('Факты') })
+    this.addCommand({ id: 'local-details', name: 'Показать детали открытой заметки по сценам', callback: () => book.fromNote('Детали') })
     this.addCommand({ id: 'question', name: 'Найти по смыслу вопрос из цитаты', callback: () => book.fromNote('По смыслу') })
     this.addCommand({ id: 'recall', name: 'Найти в роликах вопрос из цитаты', callback: () => book.fromNote('Ролики') })
     let close: (() => void) | undefined

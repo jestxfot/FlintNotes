@@ -3,7 +3,7 @@ import type { Passage, Side } from './extract'
 
 export const tabs = ['Факты', 'Упоминания', 'Аргументы', 'Хронология', 'Детали', 'По смыслу', 'Ролики'] as const
 export type Tab = typeof tabs[number]
-export interface Card extends Passage { used?: boolean; argument?: Side; saved?: boolean }
+export interface Card extends Passage { used?: boolean; argument?: Side; saved?: boolean; scene?: string }
 export const same = (a: Passage, b: Passage) => a.file === b.file && a.text === b.text
 
 /** Author decisions belong to a script, even when two scripts use the same source. */
@@ -12,17 +12,20 @@ export class Notebook {
   query = $state('')
   pinned = $state('')
   local = $state(false)
+  detailReset = $state(0)
   cursor = $state.raw({ file: '', text: '' })
   folders = $state('Done')
   get semantic() { return this.tab === 'По смыслу' || this.tab === 'Ролики' }
 
-  fromNote(tab: Tab) {
+  fromNote(tab: 'Факты' | 'Детали' | 'По смыслу' | 'Ролики') {
     const { active, activeEditor } = this.app.workspace
     if (!active?.path.endsWith('.md') || !activeEditor) return this.app.notice('Откройте заметку')
     const question = activeEditor.state.doc.toString().match(/^> +(.+)$/m)?.[1]?.trim()
-    if (tab !== 'Факты' && !question) return this.app.notice('Напишите вопрос отдельной строкой со знаком > в начале')
+    const local = tab === 'Факты' || tab === 'Детали'
+    if (!local && !question) return this.app.notice('Напишите вопрос отдельной строкой со знаком > в начале')
     this.pinned = ''
-    this.local = tab === 'Факты'
+    this.local = local
+    if (tab === 'Детали') this.detailReset++
     this.show(tab, this.local ? '' : question!.slice(0, 700))
   }
 
@@ -46,7 +49,7 @@ export class Notebook {
     const before = list.find(item => same(item, row))
     const card = { ...row, ...before, ...patch }
     const next = list.filter(item => !same(item, row))
-    if (card.saved || card.argument || card.used !== undefined) next.push(card)
+    if (card.saved || card.argument || card.used !== undefined || card.scene !== undefined) next.push(card)
     this.cards = { ...this.cards, [script]: next }
     this.app.state.set('research-cards', this.cards)
   }
@@ -76,6 +79,8 @@ export class Notebook {
     const text = state.sliceDoc(from, to).trim()
     if (!text) return
     this.update(this.pinned || file, { file, text, line: state.doc.lineAt(from).number - 1 }, { saved: true })
+    this.local = false
+    this.detailReset++
     this.show('Детали')
   }
 

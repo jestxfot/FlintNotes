@@ -3,6 +3,7 @@
   import { candidates, collect, context, pageSize, title } from './collect'
   import { extract, matcher, type Passage, type Side } from './extract'
   import { archive, semanticResults, compare } from './meaning.svelte'
+  import { organize, scenes, type Status } from './scenes'
   import { clean, used as isUsed } from './review'
   import { tabs, same, type Card, type Notebook } from './notebook.svelte'
 
@@ -114,13 +115,34 @@
     const list = cards.filter(c => c.saved)
     for (const row of entries) {
       if (!row.detail || list.some(c => same(c, row))) continue
-      list.push(cards.find(c => same(c, row)) ?? row)
+      list.push({ ...cards.find(c => same(c, row)), ...row })
     }
     return list
   })
   const used = (row: Card) => isUsed(row,script,scriptText ?? '')
-  const remaining = $derived(details.filter(c => !used(c)).length)
-  let includeUsed = $state(false)
+  const sections = $derived.by(() => {
+    void index.current
+    return scenes(app.metadata.get(script)?.headings ?? [])
+  })
+  let status = $state<Status>('todo')
+  let section = $state('*')
+  let detailQuery = $state('')
+  function resetDetails() {
+    status = 'todo'
+    section = '*'
+    detailQuery = ''
+  }
+  $effect(() => {
+    void script
+    void book.detailReset
+    resetDetails()
+  })
+  const plan = $derived(organize(details, script, sections, used))
+  const remaining = $derived(details.length - plan.done)
+  const filtered = $derived(plan.filter(status, section, detailQuery))
+  $effect(() => {
+    if (section !== '*' && !plan.counts.has(section) && !busy) section = '*'
+  })
   let side = $state<Side | 'Все'>('Все')
   const args = $derived.by((): Card[] => {
     const list = cards.filter(c => c.argument)
@@ -137,7 +159,7 @@
       case 'Упоминания': return entries.filter(r => r.mention)
       case 'Аргументы': return args.filter(c => side === 'Все' || (c.argument ?? c.side) === side)
       case 'Хронология': return entries.filter(r => r.year).sort((a,b) => (parseInt(a.year!) || Infinity) - (parseInt(b.year!) || Infinity))
-      case 'Детали': return details.filter(c => includeUsed || !used(c))
+      case 'Детали': return filtered.map(item => item.row)
       default: return entries.filter(r => r.fact || (r.file !== script && !r.side && !r.year && !r.detail))
         .sort((a,b) => Number(!!b.fact) - Number(!!a.fact))
     }
@@ -148,6 +170,9 @@
     void book.tab
     void key
     void phrase
+    void status
+    void section
+    void detailQuery
     void side
     broader = false
     limit = 30
@@ -180,7 +205,9 @@
         <button class="name" title={script} onclick={() => app.workspace.openFile(script)}>{title(script)}</button>
         <button class:on={!!book.pinned} onclick={() => book.togglePin()}>{book.pinned ? 'Открепить' : 'Закрепить'}</button>
       </div>
-      {#if !book.local || book.semantic}
+      {#if book.tab === 'Детали'}
+        <input type="search" aria-label="Поиск по деталям" placeholder="Текст, источник или сцена" bind:value={detailQuery}/>
+      {:else if !book.local || book.semantic}
       <div class="line" class:writing={book.semantic}>
         {#if book.semantic}
           <textarea aria-label="Тема исследования" rows="2" placeholder="Запрос или абзац у курсора" maxlength="700" bind:value={book.query} oninput={event => { if (!event.currentTarget.value) book.capture() }}></textarea>
@@ -219,7 +246,23 @@
           {/each}
         </div>
       {:else if book.tab === 'Детали'}
-        <label><input type="checkbox" bind:checked={includeUsed}/> Показать использованные · {details.length - remaining}</label>
+        <div class="line filters">
+          <select aria-label="Статус деталей" bind:value={status}>
+            <option value="todo">Осталось · {remaining}</option>
+            <option value="done">Использовано · {plan.done}</option>
+            <option value="all">Все · {details.length}</option>
+          </select>
+          <select aria-label="Фильтр по сцене" bind:value={section}>
+            <option value="*">Все сцены</option>
+            {#each sections as scene}
+              {#if plan.counts.has(scene.key)}<option value={scene.key}>{scene.label} · {plan.counts.get(scene.key)}</option>{/if}
+            {/each}
+            {#if plan.counts.has('')}<option value="">Без сцены · {plan.counts.get('')}</option>{/if}
+          </select>
+        </div>
+        {#if status !== 'todo' || section !== '*' || detailQuery}
+          <button onclick={resetDetails}>Сбросить фильтры</button>
+        {/if}
       {/if}
     </header>
     <div class="results" bind:this={scroll}>
@@ -228,6 +271,8 @@
           <span>{#if meaning.loading}Ищу по смыслу…{:else if meaning.answer && !meaning.error}
             {plural(meaning.answer.notes, ['заметка','заметки','заметок'])} · {meaning.answer.ready < meaning.answer.total ? 'Индекс ' + meaning.answer.ready + ' из ' + meaning.answer.total : plural(meaning.answer.total, ['фрагмент','фрагмента','фрагментов'])}
           {:else}Локальный поиск{/if}</span>
+        {:else if book.tab === 'Детали'}
+          <span>Найдено · {results.length} из {details.length}</span>
         {:else if book.local}<span>В заметке · {results.length}</span>
         {:else}
         <span>{busy ? 'Ищу…' : 'Заметок ' + processed + ' из ' + sources.length + ' · Строк ' + results.length}</span>
@@ -239,7 +284,7 @@
       {#if processed < sources.length && !busy && !failed}
         <button class="more" onclick={() => more()}>Проверить ещё {plural(Math.min(pageSize, sources.length - processed), ['заметку', 'заметки', 'заметок'])}</button>
       {/if}
-      {#each results.slice(0, limit) as row, position}
+      {#each results.slice(0, limit) as row, position (book.tab === 'Детали' ? JSON.stringify([row.file,row.text]) : position)}
         {@const card = cards.find(c => same(c, row))}
         <article>
           <div class="line">
@@ -253,12 +298,30 @@
           {/if}
           {#if book.tab === 'Факты' && !row.fact}<small>Выдержка из заметки</small>{/if}
           <div class="body">{book.local && !book.semantic ? clean(row.text) : row.text}</div>
+          {#if book.tab === 'Детали' && (sections.length || filtered[position].missing)}
+            {@const item = filtered[position]}
+            <div class="line assignment">
+              <select aria-label="Сцена для детали" value={item.scene?.key ?? ''} onchange={e => {
+                const scene = e.currentTarget.value
+                book.update(script, row, { scene, saved: row.file !== script || row.saved })
+              }}>
+                <option value="">Без сцены</option>
+                {#each sections as scene}
+                  <option value={scene.key}>{scene.label}</option>
+                {/each}
+              </select>
+              {#if item.scene}
+                <button onclick={() => app.workspace.openFile(script, {line:item.scene!.line})}>К сцене</button>
+              {/if}
+            </div>
+            {#if item.missing}<small class="check">Заголовок изменился или удалён. Выбери сцену заново.</small>{/if}
+          {/if}
           <div class="actions">
             {#if book.tab === 'Детали'}
               <label><input type="checkbox" checked={used(row)} onchange={() => book.update(script, row, { used: !used(row) })}/> Использовано</label>
             {/if}
-            {#if !row.detail}
-              <button class:on={card?.saved} onclick={() => book.update(script, row, { saved: !card?.saved })}>{card?.saved ? 'Убрать из деталей' : '+ Деталь'}</button>
+            {#if !row.detail || (row.file !== script && card?.saved)}
+              <button class:on={card?.saved} onclick={() => book.update(script, row, { saved: !card?.saved, scene: card?.saved ? undefined : card?.scene })}>{card?.saved ? 'Убрать из деталей' : '+ Деталь'}</button>
             {/if}
             {#if book.tab !== 'Детали'}
               {#each ['За', 'Против'] as vote}
@@ -275,6 +338,8 @@
           {#if !meaning.loading && !meaning.error && phrase}
             <p>{!meaning.answer?.notes && videos ? 'В архиве нет других заметок. Укажите папки в настройках «Исследования».' : meaning.answer?.total ? (meaning.answer.ready < meaning.answer.total ? 'Ищу близкие фрагменты…' : 'Близких совпадений не найдено.') : 'Для сравнения пока нет текста.'}</p>
           {/if}
+        {:else if !busy && book.tab === 'Детали' && (detailQuery || status !== 'todo' || section !== '*')}
+          <p>Подходящих деталей нет. Измени фильтры или запрос.</p>
         {:else if !busy && book.tab !== 'Ролики' && book.tab !== 'По смыслу'}
           <p>{({
             'Факты': 'Добавьте ссылку на источник или строку «Факт: …». Здесь появятся также выдержки из связанных заметок.',
@@ -283,6 +348,9 @@
             'Хронология': 'Добавьте строку «Событие: 1983 — …» или раздел «Хронология» со списком событий.',
             'Детали': details.length ? 'Все детали использованы.' : 'Нажмите «+ Деталь» на выдержке или добавьте строку «Деталь: …».',
           })[book.tab]}</p>
+          {#if book.tab === 'Детали' && plan.done}
+            <button class="more" onclick={() => status = 'done'}>Показать использованные</button>
+          {/if}
         {/if}
       {/each}
       {#if book.semantic && ranked.length > close.length}
@@ -312,6 +380,11 @@
   .source,b,.more { font-size:12px; color:var(--accent) }
   .desk-actions { border-top:1px solid var(--border);padding-top:5px;flex-wrap:wrap }
   .desk-actions button {color:var(--accent)}
+  select { min-width:0; flex:1; color:var(--text); background:var(--bg); border:1px solid var(--border); border-radius:var(--radius-m); padding:5px 2px; font-size:12px; text-overflow:ellipsis }
+  .assignment { margin:4px 5px }
+  .assignment button { color:var(--accent) }
+  .filters { min-width:0 }
+  header > input { width:100%; box-sizing:border-box }
   .writing { flex-wrap:wrap }
   .writing textarea { flex-basis:100%; width:100%; resize:vertical; font:inherit; line-height:1.4 }
   input[type=search],textarea { flex:1; min-width:0; padding:6px; border:1px solid var(--border); border-radius:var(--radius-m); background:var(--bg); color:var(--text) }
