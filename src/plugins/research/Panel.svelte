@@ -3,8 +3,9 @@
   import { candidates, collect, context, pageSize, title } from './collect'
   import { extract, matcher, type Passage, type Side } from './extract'
   import { archive, semanticResults, compare } from './meaning.svelte'
+  import { evidenceLabels, backup, distinct, grouped, preview, rerank, summary } from './digest'
   import { organize, scenes, type Status } from './scenes'
-  import { clean, used as isUsed } from './review'
+  import { used as isUsed } from './review'
   import { tabs, same, type Card, type Notebook } from './notebook.svelte'
 
   let { app, book }: { app: App; book: Notebook } = $props()
@@ -20,11 +21,15 @@
   const meaning = semanticResults(app)
   const videos = $derived(book.tab === 'Ролики')
   const folders = $derived(book.folders.split('\n').map(f => f.trim().replace(/^\/+|\/+$/g, '')).filter(Boolean))
+  let archives = $state(false)
+  let allQuestions = $state(false)
+  let expanded = $state<string[]>([])
   let visible = $state(false)
   const selection = $derived.by(() => {
-    if (!videos || !visible) return undefined
+    if (!book.semantic || !visible) return undefined
     void index.current
-    return JSON.stringify(archive(app, folders.length ? folders : ['Done']))
+    const files = videos ? archive(app, folders.length ? folders : ['Done']) : app.metadata.notes()
+    return JSON.stringify(archives ? files : files.filter(file => !backup(file)))
   })
   const phrase = $derived(query || (book.cursor.file === script ? book.cursor.text : ''))
   $effect(() => {
@@ -36,7 +41,7 @@
   // Keep the search stable while the author edits prose without changing links.
   const key = $derived.by(() => {
     void index.current
-    return visible && script && !book.semantic && !book.local ? JSON.stringify(context(app, script, query)) : ''
+    return visible && script && !book.semantic && !book.local ? JSON.stringify(context(app, script, query, archives)) : ''
   })
   let sources = $state.raw<string[]>([])
   let rows = $state.raw<Passage[]>([])
@@ -50,7 +55,7 @@
     if (!visible || !book.semantic || !script) return
     return meaning.request(phrase, script, selection ? JSON.parse(selection) : undefined)
   })
-  let more = () => {}
+
   $effect(() => {
     void retry
     const id = key
@@ -63,28 +68,26 @@
     const ctx: ReturnType<typeof context> = JSON.parse(id)
     const controller = new AbortController()
     const { signal } = controller
-    async function load(first: boolean) {
-      busy = true
+    async function load() {
       try {
-        if (first) {
-          const files = await candidates(app, ctx, signal)
-          signal.throwIfAborted()
-          sources = files
-        }
-        const batch = sources.slice(processed, processed + pageSize)
-        const result = await collect(app, ctx, batch, signal)
+        const files = await candidates(app, ctx, signal)
         signal.throwIfAborted()
-        rows = [...rows, ...result.rows]
-        processed += batch.length
-        missing += result.missing
+        sources = files
+        for (let i=0; i<files.length; i+=pageSize) {
+          const batch = files.slice(i,i+pageSize)
+          const result = await collect(app, ctx, batch, signal)
+          signal.throwIfAborted()
+          rows = [...rows, ...result.rows]
+          processed += batch.length
+          missing += result.missing
+        }
       } catch {
         if (!signal.aborted) failed = true
       } finally {
         if (!signal.aborted) busy = false
       }
     }
-    more = () => void load(false)
-    const timer = setTimeout(() => void load(true), 280)
+    const timer = setTimeout(() => void load(), 280)
     return () => { clearTimeout(timer); controller.abort() }
   })
 
@@ -100,7 +103,7 @@
     if (scriptText === undefined || !key) return rows
     const ctx: ReturnType<typeof context> = JSON.parse(key)
     const own = ctx.subject === script
-    const here = extract(script, scriptText, own ? null : matcher(ctx.names), true)
+    const here = extract(script, scriptText, own ? null : matcher(ctx.names), own)
     return [...here, ...rows.filter(r => r.file !== script)]
   })
   $effect(() => {
@@ -144,24 +147,35 @@
     if (section !== '*' && !plan.counts.has(section) && !busy) section = '*'
   })
   let side = $state<Side | 'Все'>('Все')
+  const primary = $derived(key ? JSON.parse(key).primary as string[] : [])
   const args = $derived.by((): Card[] => {
     const list = cards.filter(c => c.argument)
-    return [...list, ...entries.filter(r => r.side && !list.some(c => same(c, r)))]
+    return distinct([...list, ...entries.filter(r => r.side && (!primary.length || r.file === script || primary.includes(r.file) || r.mention)
+      && !list.some(c => same(c, r)))])
   })
   let broader = $state(false)
-  const ranked = $derived(meaning.answer?.matches ?? [])
+  const ranked = $derived.by(() => {
+    const hits = meaning.answer?.matches ?? []
+    return rerank(hits, phrase, new Set(app.metadata.resolvedLinks.get(script)?.keys()), videos ? 0.8 : 0.75)
+  })
+  const groups = $derived(grouped(entries.filter(r => r.fact || (r.file !== script && !r.side && !r.year && !r.detail && !r.check)), query, primary))
+  const questions = $derived(distinct(entries.filter(row => row.check)))
+  const digest = $derived(allQuestions ? questions.map(row => ({label:'Проверить', row})) : summary(questions, args, details.filter(row => !used(row)), groups.map(g => g.items[0]), primary, script))
+  const sizes = $derived(new Map(groups.map(g => [g.file,g.items.length])))
+  let allRelated = $state(false)
+  const related = $derived(primary.filter(file => archives || !backup(file)).filter(file => !!app.vault.get(file)))
   // E5 scores are rankings, not probabilities. Let the reader expand the long tail.
   const close = $derived(ranked.filter(hit => hit.score >= (videos ? 0.8 : 0.75)))
   const results = $derived.by((): Card[] => {
     switch (book.tab) {
+      case 'Обзор': return digest.map(item => item.row)
       case 'По смыслу':
       case 'Ролики': return broader ? ranked : close
       case 'Упоминания': return entries.filter(r => r.mention)
       case 'Аргументы': return args.filter(c => side === 'Все' || (c.argument ?? c.side) === side)
       case 'Хронология': return entries.filter(r => r.year).sort((a,b) => (parseInt(a.year!) || Infinity) - (parseInt(b.year!) || Infinity))
       case 'Детали': return filtered.map(item => item.row)
-      default: return entries.filter(r => r.fact || (r.file !== script && !r.side && !r.year && !r.detail))
-        .sort((a,b) => Number(!!b.fact) - Number(!!a.fact))
+      default: return groups.flatMap(g => expanded.includes(g.file) ? g.items : g.items.slice(0,1))
     }
   })
   let limit = $state(30)
@@ -174,6 +188,9 @@
     void section
     void detailQuery
     void side
+    allRelated = false
+    allQuestions = false
+    expanded = []
     broader = false
     limit = 30
     scroll?.scrollTo(0, 0)
@@ -182,7 +199,7 @@
     if (!app.vault.get(row.file)) return app.notice('Источник больше не найден')
     if (row.file !== script) book.pinned = script
     const text = app.metadata.text(row.file)
-    const at = text?.indexOf(row.text)
+    const at = row.text ? text?.indexOf(row.text) : undefined
     const line = text && at !== undefined && at >= 0 && text.indexOf(row.text, at + 1) < 0
       ? text.slice(0, at).split('\n').length - 1 : row.line
     app.workspace.openFile(row.file, { line, newTab: row.file !== active.current })
@@ -233,9 +250,14 @@
           <button onclick={() => app.commands.run('research:board')}>Доска</button>
         </div>
       {/if}
-      {#if !book.semantic && book.tab !== 'Упоминания'}
-        <label><input type="checkbox" bind:checked={book.local}/> Только эта заметка</label>
-      {/if}
+      <div class="actions">
+        {#if !book.semantic && book.tab !== 'Упоминания'}
+          <label><input type="checkbox" bind:checked={book.local}/> Только эта заметка</label>
+        {/if}
+        {#if !book.local || book.semantic}
+          <label title="Также включить резервные копии, папки «Память ИИ» и «Примеры FlintNotes»"><input type="checkbox" bind:checked={archives}/> Включить архивы</label>
+        {/if}
+      </div>
       {#if book.semantic}
         {#if videos}<div class="scope" title="Папки и заметки со ссылкой на одноимённую базу. Черновики пропускаются.">Архив · {folders.join(', ') || 'Done'}</div>{/if}
         {#if !query}<div class="context" title={phrase}>{phrase || 'Поставьте курсор в абзац или введите запрос'}</div>{/if}
@@ -275,17 +297,40 @@
           <span>Найдено · {results.length} из {details.length}</span>
         {:else if book.local}<span>В заметке · {results.length}</span>
         {:else}
-        <span>{busy ? 'Ищу…' : 'Заметок ' + processed + ' из ' + sources.length + ' · Строк ' + results.length}</span>
+          <span>{busy ? 'Ищу… ' + processed + ' из ' + sources.length : 'Проверено заметок · ' + processed}{book.tab === 'Факты' ? ' · Источников ' + groups.length : book.tab === 'Обзор' ? '' : ' · Строк ' + results.length}</span>
         {/if}
         <button title="Обновить результаты" onclick={() => retry++}>Обновить</button>
       </div>
       {#if book.semantic && meaning.error}<p role="alert">{meaning.error}</p>{/if}
       {#if failed || missing}<p role="alert">{failed ? 'Поиск недоступен.' : 'Не удалось прочитать заметок · ' + missing} Попробуйте обновить.</p>{/if}
-      {#if processed < sources.length && !busy && !failed}
-        <button class="more" onclick={() => more()}>Проверить ещё {plural(Math.min(pageSize, sources.length - processed), ['заметку', 'заметки', 'заметок'])}</button>
+      {#if book.tab === 'Обзор' && allQuestions}
+        <button class="more" onclick={() => allQuestions = false}>Вернуться к обзору</button>
+      {:else if book.tab === 'Обзор' && related.length}
+        <section>
+          <b>Связанные материалы</b>
+          {#each related.slice(0,allRelated ? related.length : 3) as file}
+            <button title={file} onclick={() => jump({file,line:0,text:''})}>{title(file)}</button>
+          {/each}
+          {#if related.length > 3}
+            <button class="toggle" onclick={() => allRelated = !allRelated}>{allRelated ? 'Свернуть' : 'Ещё · ' + (related.length - 3)}</button>
+          {/if}
+        </section>
       {/if}
       {#each results.slice(0, limit) as row, position (book.tab === 'Детали' ? JSON.stringify([row.file,row.text]) : position)}
         {@const card = cards.find(c => same(c, row))}
+        {@const body = book.semantic ? row.text : preview(row.text)}
+        {#if book.tab === 'Обзор' && digest[position].label !== digest[position-1]?.label}
+          {@const label = digest[position].label}
+          <div class="line heading">
+            <h4>{label}</h4>
+            {#if label === 'Проверить' && !allQuestions && questions.length > 1}
+              <button onclick={() => allQuestions = true}>Все · {questions.length}</button>
+            {:else if label === 'В пользу' || label === 'Возражения'}
+              {@const group = label === 'В пользу' ? 'За' : 'Против'}
+              <button onclick={() => { side = group; book.show('Аргументы') }}>Все · {args.filter(c => (c.argument ?? c.side) === group).length}</button>
+            {/if}
+          </div>
+        {/if}
         <article>
           <div class="line">
             {#if row.year}<b>{row.year}</b>{/if}
@@ -297,7 +342,17 @@
             <small class:check={label !== 'Близкая тема'}>{label}</small>
           {/if}
           {#if book.tab === 'Факты' && !row.fact}<small>Выдержка из заметки</small>{/if}
-          <div class="body">{book.local && !book.semantic ? clean(row.text) : row.text}</div>
+          {#if row.evidence}<small class="check">{evidenceLabels[row.evidence]}</small>{/if}
+          {#if row.section && (row.inferred || row.check || row.fact || row.detail)}
+            <small class="origin">{row.section}</small>
+          {/if}
+          {#if body.length > 230}
+            {#key row.file + row.line + row.text}
+              <details><summary class="body">{body.slice(0,210)}… <b>Раскрыть</b></summary><div class="body">{body}</div></details>
+            {/key}
+          {:else}
+            <div class="body">{body}</div>
+          {/if}
           {#if book.tab === 'Детали' && (sections.length || filtered[position].missing)}
             {@const item = filtered[position]}
             <div class="line assignment">
@@ -332,6 +387,11 @@
               <button title="Вставить текст со ссылкой в позицию курсора" onclick={() => insert(row)}>Вставить</button>
             {/if}
           </div>
+          {#if book.tab === 'Факты' && row.file !== results[position-1]?.file && (sizes.get(row.file) ?? 0) > 1}
+            <button class="more" onclick={() => expanded = expanded.includes(row.file) ? expanded.filter(f => f !== row.file) : [...expanded,row.file]}>
+              {expanded.includes(row.file) ? 'Свернуть источник' : 'Ещё из заметки · ' + (sizes.get(row.file)! - 1)}
+            </button>
+          {/if}
         </article>
       {:else}
         {#if book.semantic}
@@ -342,6 +402,7 @@
           <p>Подходящих деталей нет. Измени фильтры или запрос.</p>
         {:else if !busy && book.tab !== 'Ролики' && book.tab !== 'По смыслу'}
           <p>{({
+            'Обзор': 'Введи тему или добавь ссылку на материал. Сюда попадут доводы, вопросы и детали из заметок.',
             'Факты': 'Добавьте ссылку на источник или строку «Факт: …». Здесь появятся также выдержки из связанных заметок.',
             'Упоминания': 'Совпадений без ссылки пока нет. Поиск учитывает название и псевдонимы. Можно ввести другую фразу.',
             'Аргументы': 'Отметьте выдержку кнопкой «За» или «Против». Подойдут также строки «За: …» и «Против: …».',
@@ -392,6 +453,16 @@
   .context { color:var(--text-muted); padding:3px 8px; border-left:2px solid var(--accent); display:-webkit-box; line-clamp:3; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere }
   .scope,small { padding:0 6px; font-size:12px }
   .check { color:var(--accent); font-weight:600 }
+  section button.toggle {color:var(--accent)}
+  section { display:grid; gap:3px; margin:4px 6px 12px; min-width:0 }
+  section button { color:var(--text); white-space:normal; overflow-wrap:anywhere; text-align:left; background:var(--bg-alt) }
+  .origin { display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
+  .heading {margin-top:8px}
+  h4 { margin:0 6px;color:var(--accent);font-size:14px }
+  summary { cursor:pointer }
+  details[open] summary.body {font-size:0}
+  details[open] summary b {font-size:0}
+  details[open] summary::after {content:"Свернуть";font-size:12px;color:var(--accent)}
   .body { white-space:pre-wrap }
   .body,p { line-height:1.55; overflow-wrap:anywhere; margin:4px 6px 7px; user-select:text }
   p { color:var(--text-muted); margin:12px }

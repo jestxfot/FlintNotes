@@ -21,6 +21,7 @@ export async function run({page,ok}) {
     await page.evaluate(()=>{app.workspace.openFile('Выпуск.md'); app.panels.reveal('research')})
   }
   await open()
+  await panel.getByLabel('Включить архивы').check()
   await stamp.getByText('+ Деталь').click()
   await details()
   await item('конверт').waitFor()

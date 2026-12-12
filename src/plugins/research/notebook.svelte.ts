@@ -1,14 +1,14 @@
 import type { App } from '../../api'
 import type { Passage, Side } from './extract'
 
-export const tabs = ['Факты', 'Упоминания', 'Аргументы', 'Хронология', 'Детали', 'По смыслу', 'Ролики'] as const
+export const tabs = ['Обзор', 'Факты', 'Упоминания', 'Аргументы', 'Хронология', 'Детали', 'По смыслу', 'Ролики'] as const
 export type Tab = typeof tabs[number]
 export interface Card extends Passage { used?: boolean; argument?: Side; saved?: boolean; scene?: string }
 export const same = (a: Passage, b: Passage) => a.file === b.file && a.text === b.text
 
 /** Author decisions belong to a script, even when two scripts use the same source. */
 export class Notebook {
-  tab = $state<Tab>('Факты')
+  tab = $state<Tab>('Обзор')
   query = $state('')
   pinned = $state('')
   local = $state(false)

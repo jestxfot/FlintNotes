@@ -53,7 +53,7 @@ export default class Research extends Plugin {
     for (const [id,label] of Object.entries(modes)) {
       this.addCommand({ id, name: 'Исследование · ' + label, scope: 'note', callback: () => void open(id as Mode) })
     }
-    const ids = ['facts', 'mentions', 'arguments', 'timeline', 'details', 'semantic', 'videos']
+    const ids = ['overview', 'facts', 'mentions', 'arguments', 'timeline', 'details', 'semantic', 'videos']
     tabs.forEach((tab, i) => this.addCommand({ id: ids[i], name: 'Исследование · ' + tab, callback: () => book.show(tab) }))
     this.addCommand({ id: 'pin', name: 'Закрепить или открепить сценарий', callback: () => book.togglePin() })
     this.addCommand({ id: 'save', name: 'Добавить выделение в детали сценария', scope: 'note', callback: () => book.saveSelection() })

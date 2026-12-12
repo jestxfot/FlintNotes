@@ -62,7 +62,6 @@ export async function run(t) {
   ok('manual override survives restart', !(await fact.locator('input').isChecked()))
   await tab('Упоминания')
   await panel.getByLabel('Тема исследования').fill('Механизм')
-  await panel.getByText(/Проверить ещё 3/).click()
   await page.waitForFunction(() => document.querySelectorAll('.research article').length === 26)
   ok('second batch extends results without duplicates', new Set(await panel.locator('.body').allTextContents()).size === 26)
   await page.evaluate(() => app.commands.run('research:pin'))

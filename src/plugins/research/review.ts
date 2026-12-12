@@ -19,7 +19,7 @@ export function review(file: string, text: string, cards: Card[], resolve: (name
     const next = rows[i+1]?.text ?? ''
     const source = row.text + (/^источник\s*:/i.test(next) ? ' ' + next : '')
     const targets = [...source.matchAll(/\[\[([^\]|#]+)/g)].map(m => m[1].trim())
-    const claim = /^(тезис|факт|за)\s*:/i.test(row.text) || row.fact
+    const claim = /^(тезис|факт|за)\s*:/i.test(row.text) || (row.fact && !row.evidence && !row.text.startsWith('|'))
     if (claim) {
       claims++
       const cited = /https?:\/\/\S+/i.test(source) || targets.some(target => {
@@ -30,7 +30,7 @@ export function review(file: string, text: string, cards: Card[], resolve: (name
     }
     const missing = [...row.text.matchAll(/\[\[([^\]|#]+)/g)].map(m => m[1].trim()).filter(target => !resolve(target))
     if (missing.length) warnings.push({ row, label: 'Ссылка не открывается', hint: missing.join(', ') })
-    if (row.side === 'Против' && !/^ответ\s*:\s*\S/i.test(next) && !/ответ\s*:\s*\S/i.test(row.text)) {
+    if (!row.inferred && row.side === 'Против' && !/^ответ\s*:\s*\S/i.test(next) && !/ответ\s*:\s*\S/i.test(row.text)) {
       warnings.push({ row, label: 'Что ответить на возражение?', hint: 'Под возражением напиши «Ответ: …» или объясни, что пока остаётся открытым.' })
     }
     if (/^(гипотеза|версия|теория|\[Т\])\s*:?/i.test(row.text) && /(?:^|\s)(точно|доказано|однозначно|бесспорно|подтверждено|безусловно)(?:[\s,.!]|$)/i.test(row.text.replace(/не\s+(точно|доказано|подтверждено)/gi, ''))) {

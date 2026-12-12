@@ -24,7 +24,7 @@ export async function run({ page, ok }) {
   const click = (root, text) => root.getByText(text, {exact:true}).click()
   await panel.getByText('Письмо Оригинал').waitFor()
   ok('local facts exclude linked material', await panel.locator('article').count() === 1)
-  await click(panel, 'Проверка')
+  await panel.getByRole('button',{name:'Проверка',exact:true}).click()
   await desk.getByText('Где источник?').waitFor()
   ok('checks source, missing link, detail and certainty but accepts reply', await desk.locator('.issue').count() === 4, await desk.innerText())
   await click(desk, 'Использовано')
