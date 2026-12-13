@@ -68,7 +68,8 @@ export function parseMarkdown(text: string): CachedMetadata {
     const end = lines.findIndex((line, n) => n > 0 && /^(---|\.\.\.)\s*$/.test(line))
     if (end > 0) {
       try {
-        const data = parseYaml(lines.slice(1, end).join('\n'))
+        // Splitting CRLF leaves a trailing CR on the last YAML line. Keep original offsets for links.
+        const data = parseYaml(lines.slice(1, end).join('\n').replace(/\r$/,''))
         if (data && typeof data === 'object' && !Array.isArray(data)) meta.frontmatter = data
       } catch {
         // Invalid YAML: the note simply has no properties.

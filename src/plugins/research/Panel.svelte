@@ -3,6 +3,7 @@
   import { candidates, collect, context, pageSize, title } from './collect'
   import { extract, matcher, type Passage, type Side } from './extract'
   import { archive, semanticResults, compare } from './meaning.svelte'
+  import { statuses, explanations, type Status as Conclusion } from './conclusions'
   import { evidenceLabels, backup, distinct, grouped, preview, rerank, summary } from './digest'
   import { organize, scenes, type Status } from './scenes'
   import { used as isUsed } from './review'
@@ -23,6 +24,7 @@
   const folders = $derived(book.folders.split('\n').map(f => f.trim().replace(/^\/+|\/+$/g, '')).filter(Boolean))
   let archives = $state(false)
   let category = $state('')
+  let linkedConclusions = $state(false)
   let expanded = $state<string[]>([])
   let visible = $state(false)
   const selection = $derived.by(() => {
@@ -98,7 +100,7 @@
     if (script === active.current && app.workspace.activeEditor) return app.workspace.activeEditor.state.doc.toString()
     return app.metadata.text(script)
   })
-  const entries = $derived.by(() => {
+  const passages = $derived.by(() => {
     if (book.local && !book.semantic && scriptText !== undefined) return extract(script, scriptText, null, true)
     if (scriptText === undefined || !key) return rows
     const ctx: ReturnType<typeof context> = JSON.parse(key)
@@ -114,6 +116,19 @@
     }
   })
   const cards = $derived((book.cards[script] ?? []).filter(card => !book.local || book.semantic || card.file === script))
+  const entries = $derived.by(():Card[] => {
+    const overrides = cards.filter(card=>card.manualStatus)
+    if (!overrides.length) return passages
+    const list:Card[] = passages.map(row=>{
+      const saved = overrides.find(c=>same(c,row))
+      return saved ? {...row,manualStatus:saved.manualStatus,status:saved.manualStatus} : row
+    })
+    for (const card of overrides) {
+      if (!list.some(r=>same(r,card)) && app.vault.get(card.file) && app.metadata.text(card.file)?.includes(card.text))
+        list.push({...card,status:card.manualStatus})
+    }
+    return list
+  })
   const details = $derived.by(() => {
     const list = cards.filter(c => c.saved)
     for (const row of entries) {
@@ -151,8 +166,8 @@
   let side = $state<Side | 'Все'>('Все')
   const primary = $derived(key ? JSON.parse(key).primary as string[] : [])
   const args = $derived.by((): Card[] => {
-    const list = cards.filter(c => c.argument)
-    return distinct([...list, ...entries.filter(r => r.side && (!primary.length || r.file === script || primary.includes(r.file) || r.mention)
+    const list = cards.filter(c => c.argument && !entries.some(row=>same(c,row) && row.status && row.status !== 'Актуальная версия'))
+    return distinct([...list, ...entries.filter(r => !r.status && r.side && (!primary.length || r.file === script || primary.includes(r.file) || r.mention)
       && !list.some(c => same(c, r)))])
   })
   let broader = $state(false)
@@ -160,8 +175,8 @@
     const hits = meaning.answer?.matches ?? []
     return rerank(hits, phrase, new Set(app.metadata.resolvedLinks.get(script)?.keys()), videos ? 0.8 : 0.75)
   })
-  const groups = $derived(grouped(entries.filter(r => r.fact || (r.file !== script && !r.side && !r.year && !r.detail && !r.kind)), query, primary))
-  const overview = $derived(summary(entries, args, details.filter(row => !used(row)), groups.map(g => g.items[0]), primary, script))
+  const groups = $derived(grouped(entries.filter(r => !r.status && (r.fact || (r.file !== script && !r.side && !r.year && !r.detail && !r.kind))), query, primary))
+  const overview = $derived(summary(entries, args, details.filter(row => !used(row)), groups.map(g => g.items[0]), primary, script, linkedConclusions))
   const digest = $derived([...overview].flatMap(([label,rows]) =>
     (category ? category === label ? rows : [] : rows.slice(0,1)).map(row => ({label,row}))))
   $effect(() => {
@@ -192,6 +207,7 @@
     void book.tab
     void script
     void book.local
+    void linkedConclusions
     void archives
     void phrase
     void status
@@ -268,6 +284,9 @@
           <label title="Также включить резервные копии, папки «Память ИИ» и «Примеры FlintNotes»"><input type="checkbox" bind:checked={archives}/> Включить архивы</label>
         {/if}
       </div>
+      {#if book.tab === 'Обзор' && !book.local}
+        <label><input type="checkbox" bind:checked={linkedConclusions}/> Выводы из связанных заметок</label>
+      {/if}
       {#if book.semantic}
         {#if videos}<div class="scope" title="Папки и заметки со ссылкой на одноимённую базу. Черновики пропускаются.">Архив · {folders.join(', ') || 'Done'}</div>{/if}
         {#if !query}<div class="context" title={phrase}>{phrase || 'Поставьте курсор в абзац или введите запрос'}</div>{/if}
@@ -329,14 +348,15 @@
       {#each results.slice(0, limit) as row, position (book.tab === 'Детали' ? JSON.stringify([row.file,row.text]) : position)}
         {@const card = cards.find(c => same(c, row))}
         {@const label = book.tab === 'Обзор' ? digest[position].label : ''}
-        {@const body = book.semantic ? row.text : preview(label === 'Ограничения' && row.limit ? row.limit : label && row.supports ? row.supports : row.text)}
+        {@const body = book.semantic ? row.text : preview(row.status ? row.text : label === 'Ограничения' && row.limit ? row.limit : label && row.supports ? row.supports : row.text)}
         {#if book.tab === 'Обзор' && digest[position].label !== digest[position-1]?.label}
           <div class="line heading">
-            <h4>{label}</h4>
+            <h4 data-status={row.status}>{label}</h4>
             {#if !category && (overview.get(label)?.length ?? 0) > 1}
               <button onclick={() => category = label}>Все · {overview.get(label)?.length}</button>
             {/if}
           </div>
+          {#if row.status}<div class="explanation">{explanations[row.status]}</div>{/if}
         {/if}
         <article>
           <div class="line">
@@ -349,9 +369,17 @@
             <small class:check={label !== 'Близкая тема'}>{label}</small>
           {/if}
           {#if book.tab === 'Факты' && !row.fact}<small>Выдержка из заметки</small>{/if}
+          {#if row.counterpart}
+            {@const other = row.counterpart}
+            <button class="pair" onclick={()=>jump(other)}><b>{title(other.file)} · {other.line+1}</b>{preview(other.text)}</button>
+          {:else if row.status === 'Противоречия'}
+            {@const ref = row.text.match(/\[\[([^|#\]]+)/)?.[1]?.replace(/\\$/, '')}
+            {@const dest = ref && app.metadata.resolve(ref,row.file)}
+            {#if dest?.endsWith('.md')}<button class="source" onclick={()=>jump({file:dest,line:0,text:''})}>Сверить с «{title(dest)}» ↗</button>{/if}
+          {/if}
           {#if !label && row.kind}<small class="check">{row.kind}</small>{/if}
           {#if row.evidence}<small class="check">{evidenceLabels[row.evidence]}</small>{/if}
-          {#if row.section && (row.inferred || row.kind || row.fact || row.detail)}
+          {#if row.section && (row.status || row.inferred || row.kind || row.fact || row.detail)}
             <small class="origin">{row.section}</small>
           {/if}
           {#if body.length > 230}
@@ -386,7 +414,7 @@
             {#if !row.detail || (row.file !== script && card?.saved)}
               <button class:on={card?.saved} onclick={() => book.update(script, row, { saved: !card?.saved, scene: card?.saved ? undefined : card?.scene })}>{card?.saved ? 'Убрать из деталей' : '+ Деталь'}</button>
             {/if}
-            {#if book.tab !== 'Детали'}
+            {#if book.tab !== 'Детали' && !row.status}
               {#each ['За', 'Против'] as vote}
                 <button class:on={card?.argument === vote} onclick={() => book.update(script, row, { argument: card?.argument === vote ? undefined : vote as Side })}>{vote}</button>
               {/each}
@@ -395,6 +423,16 @@
               <button title="Вставить текст со ссылкой в позицию курсора" onclick={() => insert(row)}>Вставить</button>
             {/if}
           </div>
+          {#if (book.tab === 'Обзор' || book.tab === 'Факты') && !row.counterpart && !row.detail}
+            <select class="verdict" aria-label="Статус вывода" title="Сохраняется для текущего исследования" value={card?.manualStatus ?? ''} onchange={event=>{
+              const manualStatus = event.currentTarget.value as Conclusion | ''
+              book.update(script,row,{manualStatus:manualStatus || undefined})
+              category = ''
+            }}>
+              <option value="">{card?.manualStatus ? 'Вернуть автоопределение' : 'Статус · авто'}</option>
+              {#each statuses as value}<option value={value}>{value}</option>{/each}
+            </select>
+          {/if}
           {#if book.tab === 'Факты' && row.file !== results[position-1]?.file && (sizes.get(row.file) ?? 0) > 1}
             <button class="more" onclick={() => expanded = expanded.includes(row.file) ? expanded.filter(f => f !== row.file) : [...expanded,row.file]}>
               {expanded.includes(row.file) ? 'Свернуть источник' : 'Ещё из заметки · ' + (sizes.get(row.file)! - 1)}
@@ -465,6 +503,13 @@
   section { display:grid; gap:3px; margin:4px 6px 12px; min-width:0 }
   section button { color:var(--text); white-space:normal; overflow-wrap:anywhere; text-align:left; background:var(--bg-alt) }
   .origin { display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
+  .verdict { font-size:12px; color:var(--text-muted); max-width:100%; margin:0 4px; background:var(--bg); padding:3px; border:none }
+  .pair {display:grid;gap:4px;width:100%;white-space:normal;text-align:left;background:var(--bg-alt);overflow-wrap:anywhere}
+  .explanation {font-size:12px;line-height:1.45;color:var(--text-muted);margin:2px 6px}
+  h4[data-status='Актуальная версия'] {color:light-dark(#217156,#7dd4b6)}
+  h4[data-status='Опровергнуто'],h4[data-status='Противоречия'] {color:light-dark(#aa3541,#ff9797)}
+  h4[data-status='Спорное'] {color:light-dark(#975800,#efc37a)}
+  h4[data-status='Устарело'] {color:var(--text-muted)}
   .heading {margin-top:8px}
   h4 { margin:0 6px;color:var(--accent);font-size:14px }
   summary { cursor:pointer }

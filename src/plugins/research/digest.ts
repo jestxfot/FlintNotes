@@ -1,3 +1,4 @@
+import { conflicts, statuses } from './conclusions'
 import type { Passage } from './extract'
 import type { Card } from './notebook.svelte'
 import { clean } from './review'
@@ -56,23 +57,35 @@ export function grouped(rows: Passage[], query: string, primary: string[]) {
   return result
 }
 
-export function summary(entries: Passage[], args: Card[], details: Card[], facts: Passage[], primary: string[], script: string) {
+export function summary(entries: Card[], args: Card[], details: Card[], facts: Passage[], primary: string[], script: string, linkedConclusions: boolean) {
   const groups = new Map<string,Card[]>()
   function add(label:string, rows:Card[]) {
-    const main = (r:Card) => r.file === script || primary.includes(r.file)
+    const main = (r:Card) => r.file === script ? 2 : primary.includes(r.file) ? 1 : 0
     const items = distinct(rows.filter(r => !r.level).sort((a,b) => Number(main(b))-Number(main(a))))
     if (items.length) groups.set(label,items)
   }
-  const relevant = args.filter(c => !primary.length || c.argument || c.file === script || primary.includes(c.file))
-  const focus = entries.filter(row => !primary.length || row.file === script || primary.includes(row.file))
-  add('Доказательства',focus.filter(r => r.kind === 'Доказательства'))
+  const inScope = entries.filter(row => row.manualStatus || !primary.length || row.file === script || primary.includes(row.file))
+  // An authored conclusion on the current page takes precedence over commentary in its sources.
+  const scoped = !linkedConclusions && inScope.some(row => row.file === script && row.status === 'Актуальная версия')
+  const focus = inScope.filter(row => !row.status && (!scoped || row.file === script))
+  const relevant = args.filter(c => c.argument || c.file === script || (!scoped && (!primary.length || primary.includes(c.file))))
+  for (const status of statuses) {
+    const rows = inScope.filter(row => row.status === status && (row.file === script || row.manualStatus || linkedConclusions))
+    if (status === 'Устарело') {
+      const retraction = (row:Card) => /не явля(?:ется|ются) (?:текущ|актуальн)/i.test(row.text)
+      rows.sort((a,b)=>Number(retraction(b))-Number(retraction(a)))
+    }
+    if (status === 'Противоречия') rows.unshift(...conflicts(inScope).filter(row => linkedConclusions || row.file === script || row.counterpart?.file === script))
+    add(status, rows)
+  }
+  add('Наблюдения и источники',focus.filter(r => r.kind === 'Наблюдения и источники'))
   add('Предположения',focus.filter(r => r.kind === 'Предположения'))
   add('Ограничения',focus.filter(r => r.kind === 'Ограничения' || r.limit))
   add('Проверить',focus.filter(r => r.kind === 'Проверить'))
   add('В пользу', relevant.filter(c => (c.argument ?? c.side) === 'За'))
   add('Возражения', relevant.filter(c => (c.argument ?? c.side) === 'Против'))
   add('Монтаж и детали', details.filter(r => !r.kind || !focus.some(item => r.file === item.file && r.text === item.text)))
-  add('Материалы', facts.filter(r => !r.kind))
+  add('Материалы', facts.filter(r => !r.kind && !r.status))
   return groups
 }
 

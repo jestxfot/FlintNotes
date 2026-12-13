@@ -25,8 +25,8 @@ export async function run({page,ok}) {
   ok('primary sources only for overview arguments',await item('Постороннее').count()===0 && await item('понедельник').count()===1)
   ok('editing cues and questions',await item('Показать штемпель').count()===1 && await item('Неясно').count()===0)
   ok('weak evidence goes to limitations',await panel.locator('.heading').filter({hasText:'Ограничения'}).evaluate(el=>el.nextElementSibling.innerText.includes('не доказывает')))
-  ok('theory and evidence separate',await panel.locator('.heading').filter({hasText:'Предположения'}).evaluate(el=>el.nextElementSibling.innerText.includes('Цвет выгорел')) && await panel.locator('.heading').filter({hasText:'Доказательства'}).evaluate(el=>el.nextElementSibling.innerText.includes('Видна дата')))
-  for(const [label,yes,no] of [['Доказательства','Место отправки','Имя адресата'],['Ограничения','Имя адресата','Место отправки']]){
+  ok('theory and evidence separate',await panel.locator('.heading').filter({hasText:'Предположения'}).evaluate(el=>el.nextElementSibling.innerText.includes('Цвет выгорел')) && await panel.locator('.heading').filter({hasText:'Наблюдения и источники'}).evaluate(el=>el.nextElementSibling.innerText.includes('Видна дата')))
+  for(const [label,yes,no] of [['Наблюдения и источники','Место отправки','Имя адресата'],['Ограничения','Имя адресата','Место отправки']]){
     await panel.locator('.heading').filter({hasText:label}).getByRole('button').click()
     ok('split evidence column '+label,await item(yes).count()===1 && await item(no).count()===0)
     await panel.getByText('Вернуться к обзору').click()

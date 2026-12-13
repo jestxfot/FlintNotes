@@ -1,9 +1,10 @@
+import type { Status } from './conclusions'
 import type { App } from '../../api'
 import type { Passage, Side } from './extract'
 
 export const tabs = ['Обзор', 'Факты', 'Упоминания', 'Аргументы', 'Хронология', 'Детали', 'По смыслу', 'Ролики'] as const
 export type Tab = typeof tabs[number]
-export interface Card extends Passage { used?: boolean; argument?: Side; saved?: boolean; scene?: string }
+export interface Card extends Passage { manualStatus?: Status; counterpart?: Passage; used?: boolean; argument?: Side; saved?: boolean; scene?: string }
 export const same = (a: Passage, b: Passage) => a.file === b.file && a.text === b.text
 
 /** Author decisions belong to a script, even when two scripts use the same source. */
@@ -49,7 +50,7 @@ export class Notebook {
     const before = list.find(item => same(item, row))
     const card = { ...row, ...before, ...patch }
     const next = list.filter(item => !same(item, row))
-    if (card.saved || card.argument || card.used !== undefined || card.scene !== undefined) next.push(card)
+    if (card.manualStatus || card.saved || card.argument || card.used !== undefined || card.scene !== undefined) next.push(card)
     this.cards = { ...this.cards, [script]: next }
     this.app.state.set('research-cards', this.cards)
   }

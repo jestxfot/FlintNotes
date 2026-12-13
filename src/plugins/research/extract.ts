@@ -1,3 +1,4 @@
+import { conclusions, headingStatus, withdrawn, type Status } from './conclusions'
 import { classify, headingKind, type Classification, type Kind } from './evidence'
 import { escape } from '../../../shared/search-text'
 
@@ -15,6 +16,7 @@ export interface Passage extends Classification {
   section?: string
   evidence?: string
   inferred?: boolean
+  status?: Status
 }
 
 export function matcher(names: string[]) {
@@ -35,13 +37,14 @@ function eventYear(text: string) {
   return label.match(/(?<!\d)(?:1\d{3}|2\d{3})(?:\s*[-–—]\s*\d{4})?(?!\d)/)?.[0] ?? 'Без точного года'
 }
 
-interface Section { level: number; side?: Side; timeline: boolean; facts: boolean; name: string; inferred?: Side; kind?: Kind; montage: boolean; table: boolean; split?: boolean }
+interface Section { status?: Status; level: number; side?: Side; timeline: boolean; facts: boolean; name: string; inferred?: Side; kind?: Kind; montage: boolean; table: boolean; split?: boolean }
 
 /** Zero-based lines keep the source jump independent of formatting in the panel. */
 export function extract(file: string, markdown: string, names: RegExp | null, related: boolean, all = false, focus = true): Passage[] {
   const lines = markdown.split('\n')
   const rows: Passage[] = []
   const stack: Section[] = []
+  const notices: string[] = []
   let yaml = lines[0]?.trim() === '---'
   let fence = ''
   let comment = false
@@ -92,7 +95,7 @@ export function extract(file: string, markdown: string, names: RegExp | null, re
     if (level) {
       const mixed = /за и против/i.test(text)
       stack.push({
-        level, name:text,
+        level, name:text, status:headingStatus(text) ?? parent?.status,
         inferred: mixed ? undefined : /^(?:что приводят за|доводы в пользу|аргументы в пользу|что говорит за)(?:$|[ :])/i.test(text) ? 'За'
           : /^(?:главные уязвимости|слабые места|аргументы против|что говорит против|главные возражения)(?:$|[ :])/i.test(text) ? 'Против' : parent?.inferred,
         kind: headingKind(text) ?? parent?.kind,
@@ -103,11 +106,22 @@ export function extract(file: string, markdown: string, names: RegExp | null, re
         facts: /^(факты|проверенные факты|улики)(?:$|:)/i.test(text),
       })
     }
+    if (!all && !level && !detail && (structure || related)) {
+      const statements = conclusions(text,parent?.status)
+      if (statements.length) {
+        for (const statement of statements) {
+          if (statement.status === 'Устарело' && /не явля(?:ется|ются)|больше не/i.test(statement.text)) notices.push(statement.text)
+          rows.push({file,line,...statement,mention:!!names?.test(statement.text.replace(linkOrCode,' ')),section:parent?.name})
+        }
+        continue
+      }
+    }
     const sample = preview && !level && !raw.startsWith('|') && text.length > 10
     if (sample) preview = false
     if (all || (relevant && (sample || linked || material || info.kind || fact || side || year || detail))) {
       rows.push({ file, line, text, mention, side, year, detail, level, ...info, evidence, section:parent?.name, inferred, fact:fact || material })
     }
   }
+  withdrawn(rows,notices)
   return rows
 }
