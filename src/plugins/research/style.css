@@ -1,0 +1,46 @@
+/* Hints under a paragraph: part of the page, not of the note. */
+.rs-ghost {
+  margin: 2px 0 10px;
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid var(--border);
+  font-family: var(--font-ui);
+  font-size: 0.82em;
+  line-height: 1.45;
+  color: var(--text-muted);
+  user-select: none;
+  cursor: default;
+}
+.rs-hint { padding: 1px 4px; border-radius: var(--radius-s); }
+.rs-hint.rs-selected { background: var(--bg-alt); }
+.rs-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.rs-glyph { flex: none; width: 1em; text-align: center; font-weight: 700; }
+.rs-label { flex: none; font-size: 0.9em; font-weight: 600; }
+.rs-text { flex: 1 1 auto; min-width: 0; color: var(--text); opacity: 0.78; cursor: pointer; }
+.rs-source, .rs-tools button {
+  flex: none; max-width: 34%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 0 4px; border-radius: var(--radius-s); background: none; color: var(--text-faint); font-size: 0.92em; cursor: pointer;
+}
+.rs-source:hover, .rs-tools button:hover { color: var(--accent); background: var(--bg-hover); }
+.rs-tools { flex: none; display: none; }
+.rs-hint:hover .rs-tools, .rs-selected .rs-tools { display: inline-flex; }
+.rs-more { margin: 4px 0 4px 1.6em; color: var(--text); opacity: 0.85; white-space: normal; }
+.rs-more mark { background: var(--selection-over); color: inherit; border-radius: 3px; }
+.rs-was { margin-top: 3px; color: var(--text-muted); }
+.rs-red .rs-glyph, .rs-red .rs-label, .rs-badge .rs-red { color: var(--rs-red, #e5484d); }
+.rs-yellow .rs-glyph, .rs-yellow .rs-label, .rs-badge .rs-yellow { color: var(--rs-yellow, #d39b00); }
+.rs-blue .rs-glyph, .rs-blue .rs-label, .rs-badge .rs-blue { color: var(--rs-blue, #3b8ad9); }
+.rs-green .rs-glyph, .rs-green .rs-label, .rs-badge .rs-green { color: var(--rs-green, #2f9e6a); }
+
+/* A quiet count at the end of a paragraph that has something to say. */
+.rs-badge {
+  display: inline-flex; gap: 5px; margin-left: 8px; padding: 0 5px;
+  font-family: var(--font-ui); font-size: 0.72em; vertical-align: 0.1em;
+  border-radius: var(--radius-s); background: var(--bg-alt); cursor: pointer; user-select: none; opacity: 0.85;
+}
+.rs-badge:hover { opacity: 1; background: var(--bg-hover); }
+
+/* The lore checked like spelling. */
+.rs-lore { text-decoration-skip-ink: none; text-decoration-line: underline; text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+.rs-lore-red { text-decoration-style: wavy; text-decoration-color: var(--rs-red, #e5484d); }
+.rs-lore-yellow { text-decoration-style: wavy; text-decoration-color: var(--rs-yellow, #d39b00); }
+.rs-lore-blue { text-decoration-style: dotted; text-decoration-color: var(--rs-blue, #3b8ad9); }

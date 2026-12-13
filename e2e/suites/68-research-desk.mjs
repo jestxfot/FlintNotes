@@ -4,7 +4,7 @@ export const vault = {
   files: {
     'Материал — письмо.md': 'Факт: Внешний материал',
     'Сценарий.md': [
-      '# Проверка', '', '```button', 'name Открыть разбор', 'type command', 'action research:local', '```', '',
+      '# Проверка', '', '```button', 'name Открыть разбор', 'type command', 'action research:check', '```', '',
       '**Факт:** Письмо [[Материал — письмо|Оригинал]]', 'Тезис: Его прислали вчера.',
       'За: Есть дата. [[Материал — письмо]]', 'Против: Нет подписи.', 'Ответ: Автор неизвестен.',
       'Деталь: Показать штамп', 'Гипотеза: Это точно подделка', '[[Утеряно]]',
@@ -19,17 +19,20 @@ export async function run({ page, ok }) {
   await page.waitForFunction(() => app.metadata.get('Сценарий.md'))
   await page.evaluate(() => app.workspace.openFile('Сценарий.md', {line: 0}))
   await page.locator('.button-block button').filter({hasText:'Открыть разбор'}).first().click()
-  const panel = page.locator('.research:visible')
   const desk = page.locator('dialog.research-desk:visible')
   const click = (root, text) => root.getByText(text, {exact:true}).click()
-  await panel.getByText('Письмо Оригинал').waitFor()
-  ok('local facts exclude linked material', await panel.locator('article').count() === 1)
-  await panel.getByRole('button',{name:'Проверка',exact:true}).click()
   await desk.getByText('Где источник?').waitFor()
   ok('checks source, missing link, detail and certainty but accepts reply', await desk.locator('.issue').count() === 4, await desk.innerText())
-  await click(desk, 'Использовано')
-  ok('mark detail used', await desk.locator('.issue').count() === 3)
-  await click(desk, 'Версии событий')
+  await desk.getByLabel('Закрыть').click()
+  await page.evaluate(() => {
+    const view = app.workspace.activeEditor
+    const at = view.state.doc.toString().indexOf('Деталь: Показать штамп')
+    view.dispatch({ changes: { from: at, to: at + 'Деталь: Показать штамп'.length, insert: '~~Деталь: Показать штамп~~' } })
+    app.commands.run('research:check')
+  })
+  await desk.getByText('Где источник?').waitFor()
+  ok('a struck detail is done: the text says so', await desk.locator('.issue').count() === 3, await desk.innerText())
+  await click(desk, 'Хронология')
   ok('dash in wiki path is not an event', await desk.locator('strong').count() === 4)
   await desk.getByText('Встреча',{exact:true}).first().click()
   ok('pair highlighted', await desk.locator('section.highlight').count() === 2)
@@ -47,7 +50,7 @@ export async function run({ page, ok }) {
   await page.mouse.move(x+50,y+30,{steps:5})
   await page.mouse.up()
   await desk.getByLabel('Закрыть').click()
-  await click(panel,'Доска')
+  await page.evaluate(() => app.commands.run('research:board'))
   ok('board remembers drag and connection', (await pro.boundingBox()).x > x+25 && await desk.locator('line.manual').count() === 1)
   await pro.click()
   await click(desk,'Связать с другой карточкой')

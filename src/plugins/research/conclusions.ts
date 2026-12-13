@@ -1,15 +1,7 @@
 import type { Passage } from './extract'
-import type { Card } from './notebook.svelte'
 
 export const statuses = ['Актуальная версия','Спорное','Опровергнуто','Устарело','Противоречия'] as const
 export type Status = typeof statuses[number]
-export const explanations: Record<Status,string> = {
-  'Актуальная версия': 'Текущая позиция автора. Она может оставаться гипотезой.',
-  'Спорное': 'В источнике есть оговорка или нерешённый вопрос.',
-  'Опровергнуто': 'Автор явно отверг вывод. Причину смотри в источнике.',
-  'Устарело': 'Прежняя формулировка или отменённое решение.',
-  'Противоречия': 'Сверь контекст и источники. Расхождение может относиться к разным версиям.',
-}
 
 const labels: [Status,RegExp][] = [
   ['Актуальная версия',/^(?:актуально|актуальн(?:ая версия|ые выводы|ый вывод)|текущ(?:ая версия|ие выводы|ий вывод)|рабочий вывод|решение автора|сейчас считаем)$/i],
@@ -63,23 +55,4 @@ export function withdrawn(rows: Passage[], notices: string[]) {
     const key = normalize(row.text.replace(/^(?:факт|вывод|тезис|за|гипотеза)\s*:\s*/i,'').replace(/[.!]$/,''))
     if (quotes.has(key)) row.status = 'Устарело'
   }
-}
-
-/** Compare only current, explicit key/value claims. Keep both sources and never choose a winner. */
-export function conflicts(rows:Card[]) {
-  const seen = new Map<string,Map<string,Card>>()
-  const pairs: Card[] = []
-  for (const row of rows) {
-    if (row.status !== 'Актуальная версия') continue
-    const body = row.text.replace(/^[^:]+:\s*/,m=>headingStatus(m.slice(0,-1)) ? '' : m)
-    const claim = body.match(/^([^!?=.:]{2,90}?)(?:\s+[—–-]\s+|\s*[:=]\s*)([^!?;]{1,90}?)\.?$/)
-    if (!claim || /\[\[|(?:^|\s)(?:если|или|возможно|вероятно|около)(?:\s|,)/i.test(body)) continue
-    const key = normalize(claim[1]), value = normalize(claim[2])
-    const values = seen.get(key) ?? new Map<string,Card>()
-    const other = [...values].find(([v,r])=>v !== value && r.file !== row.file)
-    if (other) pairs.push({...row,status:'Противоречия',counterpart:other[1]})
-    values.set(value,row)
-    seen.set(key,values)
-  }
-  return pairs
 }

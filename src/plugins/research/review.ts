@@ -1,16 +1,21 @@
 import { extract, type Passage } from './extract'
-import { same, type Card } from './notebook.svelte'
 
-export const modes = { check: 'Перед записью', compare: 'Версии событий', board: 'Доска' }
+export const modes = { check: 'Перед записью', compare: 'Хронология', board: 'Доска' }
 export type Mode = keyof typeof modes
 export type Jump = (row: Passage) => void
-export interface Warning { label: string; hint: string; row: Card }
+export interface Warning { label: string; hint: string; row: Passage }
 
 export const clean = (text: string) => text.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, file, alias) => alias || file.split('/').pop())
   .replace(/^(?:тезис|факт|за|против|ответ|событие|деталь|персонаж|версия|гипотеза)\s*:\s*/i, '').trim()
-export const used = (row: Card, file: string, text: string) => row.used ?? (row.file !== file && row.text.length >= 12 && text.includes(row.text))
+/** A detail of the script counts as used once its words appear in the script a second time: in the narration or the montage. */
+export function used(row: Passage, text: string) {
+  const body = clean(row.text).replace(/[.!]$/, '')
+  if (body.length < 12) return false
+  const first = text.indexOf(body)
+  return first >= 0 && text.indexOf(body, first + body.length) >= 0
+}
 
-export function review(file: string, text: string, cards: Card[], resolve: (name: string) => string | null) {
+export function review(file: string, text: string, resolve: (name: string) => string | null) {
   const rows = extract(file, text, null, true, true)
   const warnings: Warning[] = []
   let claims = 0
@@ -37,10 +42,8 @@ export function review(file: string, text: string, cards: Card[], resolve: (name
       warnings.push({ row, label: 'Гипотеза звучит как факт', hint: 'Укажи, при каком условии версия работает, или приведи прямое подтверждение.' })
     }
   }
-  const details = cards.filter(c => c.saved)
-  for (const row of rows) if (row.detail && !details.some(c => same(c,row))) details.push(cards.find(c => same(c,row)) ?? row)
-  for (const row of details) if (!used(row, file, text)) {
-    warnings.push({ row, label: 'Деталь ещё не использована', hint: 'Проверь, попала ли она в текст или монтаж.' })
+  for (const row of rows) if (row.detail && !used(row, text)) {
+    warnings.push({ row, label: 'Деталь ещё не использована', hint: 'Используй её в тексте или монтаже, отметь «- [x]» или зачеркни «~~…~~», если она не нужна.' })
   }
   return { rows, warnings, claims }
 }
@@ -53,6 +56,7 @@ export function versions(rows: Passage[]): Version[] {
   let level = 0
   const counts = new Map<string,number>()
   for (const row of rows) {
+    if (/^~~/.test(row.text)) continue
     if (row.level && row.level <= level) current = undefined
     if (row.level && /^(?:версия|вариант|хронология|таймлайн)(?:\s|:|$)/i.test(row.text)) {
       current = { title: row.text, events: [] }

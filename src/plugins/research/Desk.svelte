@@ -1,21 +1,19 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { plural, type App } from '../../api'
+  import { path, plural, type App } from '../../api'
   import Board from './Board.svelte'
-  import { title } from './collect'
   import { type Passage } from './extract'
   import { clean, modes, review, versions, differences, type Mode } from './review'
-  import type { Notebook } from './notebook.svelte'
 
-  let { app, book, file, text, initial, onclose }: {
-    app: App; book: Notebook; file: string; text: string; initial: Mode; onclose: () => void
+  let { app, file, text, initial, onclose }: {
+    app: App; file: string; text: string; initial: Mode; onclose: () => void
   } = $props()
+  const title = (name: string) => path.stripExt(path.basename(name))
   let dialog: HTMLDialogElement
   onMount(() => dialog.showModal())
   // svelte-ignore state_referenced_locally
   let mode = $state<Mode>(initial)
-  const cards = $derived(book.cards[file] ?? [])
-  const report = $derived(review(file,text,cards,target => app.metadata.resolve(target,file)))
+  const report = $derived(review(file,text,target => app.metadata.resolve(target,file)))
   const timelines = $derived(versions(report.rows))
   let left = $state(0), right = $state(1)
   let changed = $state(false)
@@ -39,7 +37,7 @@
     {/each}
   </nav>
   {#if mode === 'board'}
-    <Board {app} {file} {cards} rows={report.rows} {jump}/>
+    <Board {app} {file} rows={report.rows} {jump}/>
   {:else if mode === 'check'}
     <div class="scroll">
       <h3>{report.warnings.length ? plural(report.warnings.length, ['вопрос к тексту','вопроса к тексту','вопросов к тексту']) : 'По разметке замечаний нет'}</h3>
@@ -51,9 +49,6 @@
             <span>{clean(issue.row.text)}</span>
             <small>{issue.hint} · {title(issue.row.file)}, строка {issue.row.line+1}</small>
           </button>
-          {#if issue.label === 'Деталь ещё не использована'}
-            <button class="on" onclick={() => book.update(file, issue.row, { used:true })}>Использовано</button>
-          {/if}
         </section>
       {/each}
       <details open={!report.claims}>
@@ -91,6 +86,20 @@
             {/each}
             {#if changed && !diff.some(Boolean)}<p>Здесь отличий нет.</p>{/if}
           </div>
+        {/each}
+      </div>
+    {:else if timelines.length === 1}
+      {@const sorted = [...timelines[0].events].sort((a,b) => (parseInt(a.when.match(/\d{4}/)?.[0] ?? '') || Infinity) - (parseInt(b.when.match(/\d{4}/)?.[0] ?? '') || Infinity))}
+      <p>{timelines[0].title} · события по годам, без года — в конце. Вторая версия с теми же названиями событий откроет сравнение.</p>
+      <div class="scroll">
+        {#each sorted as event}
+          <section>
+            <button class="issue" onclick={() => jump(event.row)}>
+              <small>{event.when}</small>
+              <strong>{event.name}</strong>
+            </button>
+            <button class="goto" title="Открыть в тексте" onclick={() => jump(event.row)}>Стр. {event.row.line+1}</button>
+          </section>
         {/each}
       </div>
     {:else}

@@ -2,10 +2,10 @@
   import { type App } from '../../api'
   import type { Passage } from './extract'
   import { clean, type Jump } from './review'
-  import { title } from './collect'
-  import type { Card } from './notebook.svelte'
+  import { path } from '../../api'
 
-  let { app, file, rows, cards, jump }: { app: App; file: string; rows: Passage[]; cards: Card[]; jump: Jump } = $props()
+  let { app, file, rows, jump }: { app: App; file: string; rows: Passage[]; jump: Jump } = $props()
+  const title = (name: string) => path.stripExt(path.basename(name))
   type Node = { key: string; row: Passage; kind: string; label: string }
   type Point = { x: number; y: number }
   type Link = [string, string]
@@ -21,12 +21,13 @@
     const result: Node[] = [{key:'root', kind:thesis ? 'Тезис' : 'Заметка', row:thesis ?? {file, line:0, text:title(file)}, label:thesis ? clean(thesis.text) : title(file)}]
     const seen = new Set<string>()
     const add = (row: Passage, kind: string) => {
+      // A struck line is a position the author gave up: it stays in the text, not on the board.
+      if (/^~~/.test(row.text)) return
       const key = JSON.stringify([row.file, row.text])
       if (seen.has(key)) return
       seen.add(key)
       result.push({key, row, kind, label:clean(row.text)})
     }
-    for (const card of cards) if (card.argument || card.saved) add(card, card.argument || 'Деталь')
     for (const row of rows) {
       if (row === thesis) continue
       const kind = row.side || (row.fact ? 'Факт' : row.year ? 'Событие' : row.detail ? 'Деталь' : row.text.match(/^(персонаж|тезис|гипотеза)\s*:/i)?.[1])

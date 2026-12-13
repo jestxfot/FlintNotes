@@ -1,38 +1,58 @@
 import { mount, unmount } from 'svelte'
-import { cm, Plugin } from '../../api'
-import { Notebook, tabs } from './notebook.svelte'
-import Panel from './Panel.svelte'
+import { Plugin } from '../../api'
 import Desk from './Desk.svelte'
+import { ghost } from './ghost'
+import { Library } from './library'
+import { lore } from './lore'
 import { modes, type Mode } from './review'
+import './style.css'
 
+/**
+ * The research plugin has no panel: what the vault knows is drawn in the text being written.
+ * - under a paragraph: grey hints, one sentence each, every one from a real note (ghost.ts);
+ * - in the text: underlines where a sentence repeats a cancelled position, a caveat or a past video (lore.ts);
+ * - the desk for the end of the work: check before recording, chronology, board.
+ * The vault speaks through its own marks: see grammar.ts.
+ */
 export default class Research extends Plugin {
   onload() {
     const { app } = this
-    const book = new Notebook(app)
+    const library = new Library(app)
     this.addSettings([{
       key: 'folders', type: 'lines', name: 'Папки прошлых роликов', default: 'Done',
-      desc: 'По одному пути от корня хранилища на строку. Включаются также подпапки. Добавляйте только готовые сценарии.',
+      desc: 'По одному пути от корня хранилища на строку, с подпапками. Также считаются роликами заметки со ссылкой на одноимённую базу, например [[Done.base]].',
     }])
-    const folders = () => book.folders = this.getSetting<string>('folders') || 'Done'
+    const folders = () => {
+      library.folders = (this.getSetting<string>('folders') || 'Done').split('\n').map(f => f.trim().replace(/^\/+|\/+$/g, '')).filter(Boolean)
+    }
     folders()
     this.onSettingChange(folders)
-    this.register(app.workspace.on('active-change', () => { if (book.semantic) book.capture() }))
-    this.registerEditorExtension(cm.view.EditorView.updateListener.of(update => {
-      if (book.semantic && !book.query && (update.selectionSet || update.docChanged) && update.view === app.workspace.activeEditor) book.capture()
-    }))
-    this.register(app.vault.on('rename', (entry, from) => book.rename(from, entry.path)))
-    this.addPanel({
-      id: 'research', title: 'Исследование', side: 'right',
-      icon: 'M6.5 11.5a5 5 0 1 0 0-10 5 5 0 0 0 0 10ZM10 10l4.5 4.5M4 5.5h5M4 8h3',
-      mount(target) {
-        const panel = mount(Panel, { target, props: { app, book } })
-        return () => void unmount(panel)
-      },
+    this.register(library.watch())
+
+    const hints = ghost(app, library)
+    const marks = lore(library)
+    this.registerEditorExtension([hints.extension, marks.extension])
+
+    const editor = (run: (view: NonNullable<typeof app.workspace.activeEditor>) => unknown) => () => {
+      const view = app.workspace.activeEditor
+      if (!view) return app.notice('Откройте заметку')
+      run(view)
+    }
+    this.addCommand({ id: 'hints', name: 'Подсказки к абзацу: показать или скрыть', hotkey: 'Alt+Slash', scope: 'note', callback: editor(view => hints.actions.toggle(view)) })
+    this.addCommand({ id: 'hint-next', name: 'Подсказки: следующая', callback: editor(view => hints.actions.next(view)) })
+    this.addCommand({ id: 'hint-previous', name: 'Подсказки: предыдущая', callback: editor(view => hints.actions.previous(view)) })
+    this.addCommand({ id: 'hint-open', name: 'Подсказки: открыть источник', callback: editor(view => hints.actions.open(view)) })
+    this.addCommand({ id: 'hint-remark', name: 'Подсказки: записать ремаркой под абзацем', callback: editor(view => hints.actions.remark(view)) })
+    this.addCommand({ id: 'hint-dismiss', name: 'Подсказки: больше не показывать эту', callback: editor(view => hints.actions.dismiss(view)) })
+    this.addCommand({
+      id: 'lore-next', name: 'Следующая пометка в тексте', hotkey: 'F8', scope: 'note',
+      callback: editor(async view => { if (!await marks.next(view, 1)) app.notice('Дальше пометок нет') }),
     })
-    this.addCommand({ id: 'local', name: 'Разобрать только открытую заметку', callback: () => book.fromNote('Факты') })
-    this.addCommand({ id: 'local-details', name: 'Показать детали открытой заметки по сценам', callback: () => book.fromNote('Детали') })
-    this.addCommand({ id: 'question', name: 'Найти по смыслу вопрос из цитаты', callback: () => book.fromNote('По смыслу') })
-    this.addCommand({ id: 'recall', name: 'Найти в роликах вопрос из цитаты', callback: () => book.fromNote('Ролики') })
+    this.addCommand({
+      id: 'lore-previous', name: 'Предыдущая пометка в тексте', hotkey: 'Shift+F8',
+      callback: editor(async view => { if (!await marks.next(view, -1)) app.notice('Выше пометок нет') }),
+    })
+
     let close: (() => void) | undefined
     const open = async (initial: Mode) => {
       const file = app.workspace.active?.path
@@ -46,23 +66,12 @@ export default class Research extends Plugin {
         void unmount(instance)
         target.remove()
       }
-      const instance = mount(Desk, { target, props: { app, book, file, text, initial, onclose: dispose } })
+      const instance = mount(Desk, { target, props: { app, file, text, initial, onclose: dispose } })
       close = dispose
     }
     this.register(() => close?.())
-    for (const [id,label] of Object.entries(modes)) {
+    for (const [id, label] of Object.entries(modes)) {
       this.addCommand({ id, name: 'Исследование · ' + label, scope: 'note', callback: () => void open(id as Mode) })
-    }
-    const ids = ['overview', 'facts', 'mentions', 'arguments', 'timeline', 'details', 'semantic', 'videos']
-    tabs.forEach((tab, i) => this.addCommand({ id: ids[i], name: 'Исследование · ' + tab, callback: () => book.show(tab) }))
-    this.addCommand({ id: 'pin', name: 'Закрепить или открепить сценарий', callback: () => book.togglePin() })
-    this.addCommand({ id: 'save', name: 'Добавить выделение в детали сценария', scope: 'note', callback: () => book.saveSelection() })
-    this.addCommand({
-      id: 'selection', name: 'Найти упоминания выделенного текста',
-      scope: 'note', callback: () => book.searchSelection(),
-    })
-    for (const [id, label] of Object.entries({ claim: 'Тезис', hypothesis: 'Гипотеза', answer: 'Ответ', fact: 'Факт', pro: 'За', con: 'Против', event: 'Событие', detail: 'Деталь' })) {
-      this.addInsertCommand('insert-' + id, 'Исследование · Вставить «' + label + '»', '- ' + label + ': |')
     }
   }
 }

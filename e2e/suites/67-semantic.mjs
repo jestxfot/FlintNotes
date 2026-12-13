@@ -22,50 +22,36 @@ export const vault = {
 
 export async function run(t) {
   const { page, ok } = t
-  const panel = page.locator('.research:visible')
+  const ghost = page.locator('.rs-ghost')
   const shot = async name => {
     if (process.env.FLINT_DOCS) await page.screenshot({path: path.join(process.env.FLINT_DOCS, name + '.png')})
   }
   await page.waitForFunction(() => window.app?.metadata.get('Ночная смена.md'))
   await page.evaluate(() => app.workspace.openFile('Ночная смена.md'))
   await page.waitForFunction(() => app.workspace.activeEditor)
-  await page.evaluate(() => {
-    const view = app.workspace.activeEditor
-    view.dispatch({ selection: { anchor: view.state.doc.line(3).to } })
-    app.commands.run('research:videos')
-  })
-  await panel.getByText(claim, {exact: true}).waitFor()
   const dir = process.env.FLINT_SEMANTIC_DIR ?? '.service/semantic'
   if (!fs.existsSync(path.join(dir, 'model_quantized.onnx'))) {
-    await panel.getByText(/Модель недоступна/).waitFor()
-    ok('uninstalled model gives local setup instructions', true)
+    const result = await page.evaluate(() => app.vault.searchSemantic({ query: 'сторож', exclude: '' }))
+    ok('without the model the server says so and hints stay lexical', result.unavailable === true)
     return
   }
-  await panel.getByText(earlier).waitFor()
-  ok('only previous scripts, not other drafts', await panel.locator('article').count() === 1 && await panel.getByText('Менее похожие · 1').count() === 1)
-  ok('the top hit is a paraphrase and points out different years', (await panel.locator('article').first().innerText()).includes('Сверить годы · 1987 и 1983'))
-  await shot('research-videos')
-  await panel.locator('article').first().getByText('+ Деталь').click()
-  await panel.getByText('По смыслу', {exact:true}).click()
-  await panel.getByLabel('Тема исследования').fill('Кто заметил движение роботов ночью?')
-  await panel.getByText(/Сотрудник службы/).waitFor()
-  ok('weak matches are collapsed', await panel.getByText(/кастрюле/).count() === 0)
-  await shot('research-meaning')
-  await panel.getByText(/Менее похожие/).click()
-  const hits = await panel.locator('.body').allTextContents()
-  ok('semantic query finds unnamed source before unrelated text', hits.findIndex(text => text.includes('Сотрудник службы')) < hits.findIndex(text => text.includes('кастрюле')))
-  ok('never returns the active note', !((await panel.locator('.source').allTextContents()).some(text => text.includes('Ночная смена'))))
-  await panel.locator('nav button').filter({ hasText: 'Детали' }).click()
-  ok('remembered excerpt kept across modes', await panel.getByText(earlier).count() === 1)
-  await panel.getByText('Ролики', {exact:true}).click()
-  await panel.getByLabel('Тема исследования').fill('')
-  await panel.getByText(earlier).waitFor()
   await page.evaluate(() => {
     const view = app.workspace.activeEditor
-    view.dispatch({ selection: { anchor: view.state.doc.line(13).from } })
+    view.focus()
+    view.dispatch({ selection: { anchor: view.state.doc.line(3).to } })
+    app.commands.run('research:hints')
   })
-  await panel.locator('.context').filter({ hasText:'Камера в зале' }).waitFor()
-  ok('follows cursor with blank query', true)
+  const retold = ghost.locator('.rs-hint').filter({ hasText: earlier })
+  await retold.waitFor({ timeout: 20000 }).catch(async e => {
+    const near = await page.evaluate(() => app.vault.searchSemantic({ query: app.workspace.activeEditor.state.doc.line(3).text, exclude: 'Ночная смена.md' }))
+    throw new Error(e.message.slice(0, 80) + ' near=' + JSON.stringify(near.matches.map(m => [m.file, m.line, m.score.toFixed(3)])) + ' ready=' + near.ready + '/' + near.total)
+  })
+  ok('a retelling in other words is found by meaning', true)
+  ok('it is a past video and the year differs', (await retold.innerText()).includes('Другой год · 1983') && await retold.locator('.rs-blue, .rs-glyph').first().innerText() === '↺', await ghost.innerText())
+  const text = await ghost.innerText()
+  ok('drafts and an embedding page are not past videos', !(await ghost.locator('.rs-hint').filter({ hasText: 'Ролик' }).allInnerTexts()).some(s => /План|Проверка|Обзор|Черновик/.test(s)), text)
+  ok('unrelated note is not offered', !text.includes('кастрюле'), text)
+  await shot('research-hints')
 
   const empty = await page.evaluate(() => app.vault.searchSemantic({ query:'Страж', exclude:'', files:[] }))
   ok('empty archive stays empty', empty.notes === 0 && !empty.matches.length)
