@@ -1,7 +1,8 @@
+import { classify, headingKind, type Classification, type Kind } from './evidence'
 import { escape } from '../../../shared/search-text'
 
 export type Side = 'За' | 'Против'
-export interface Passage {
+export interface Passage extends Classification {
   file: string
   line: number
   text: string
@@ -11,7 +12,6 @@ export interface Passage {
   fact?: boolean
   detail?: boolean
   level?: number
-  check?: boolean
   section?: string
   evidence?: string
   inferred?: boolean
@@ -35,7 +35,7 @@ function eventYear(text: string) {
   return label.match(/(?<!\d)(?:1\d{3}|2\d{3})(?:\s*[-–—]\s*\d{4})?(?!\d)/)?.[0] ?? 'Без точного года'
 }
 
-interface Section { level: number; side?: Side; timeline: boolean; facts: boolean; name: string; inferred?: Side; check: boolean; montage: boolean; table: boolean }
+interface Section { level: number; side?: Side; timeline: boolean; facts: boolean; name: string; inferred?: Side; kind?: Kind; montage: boolean; table: boolean; split?: boolean }
 
 /** Zero-based lines keep the source jump independent of formatting in the panel. */
 export function extract(file: string, markdown: string, names: RegExp | null, related: boolean, all = false, focus = true): Passage[] {
@@ -75,12 +75,15 @@ export function extract(file: string, markdown: string, names: RegExp | null, re
     const relevant = related || linked
     const structure = focus || linked
     const montage = /^монтаж(?:\s*[·:—-]|$)/i.test(text)
+    if (parent?.table && /^\|.*что да[её]т.*чего не да[её]т/i.test(text)) parent.split = true
     const table = !!parent?.table && text.startsWith('|') && !/^\|\s*(?:материал|уровень|источник|тезис|улика|факт|аргумент|что)\s*\|/i.test(text)
-    const evidence = text.match(/(?:^|\s)\[([КПМТЦ])\]/i)?.[1].toUpperCase()
+    const codes = new Set([...text.matchAll(/(?:^|\s)\[([КПМТЦ])(?:\]|[, ](?=[^\]]*\]))/gi)].map(m=>m[1].toUpperCase()))
+    const evidence = codes.size === 1 ? [...codes][0] : undefined
     const detail = /^деталь\s*:/i.test(text) || (structure && (montage || (!level && !!parent?.montage)))
-    const check = structure && !level && !detail && !!parent?.check
+    const info = (structure || (related && /^факт\s*:/i.test(text))) && !level && !detail && !/^[-*]?[ ]*\[[xX]\]/.test(text)
+      ? classify(text, parent?.kind, evidence, table && (parent?.split || text.split('|').length <= 4), parent?.inferred === 'За') : {}
     const explicit = /^ответ\s*:/i.test(text) ? undefined : /^за\s*:/i.test(text) ? 'За' : /^против\s*:/i.test(text) ? 'Против' : parent?.side
-    const inferred = !explicit && structure && !level && !detail && !check && !/^ответ\s*:/i.test(text) && !!parent?.inferred
+    const inferred = !explicit && structure && !level && !detail && !info.kind && !/^ответ\s*:/i.test(text) && !!parent?.inferred
     const side = explicit ?? (inferred ? parent?.inferred : undefined)
     const event = /^событие\s*:/i.test(text) || (parent?.timeline && (level || /^[-*]\s|^\|/.test(raw)) && !/^\|\s*(год|дата|событие)\s*\|/i.test(raw))
     const year = event ? eventYear(text.replace(/^событие\s*:\s*/i, '')) : undefined
@@ -90,9 +93,9 @@ export function extract(file: string, markdown: string, names: RegExp | null, re
       const mixed = /за и против/i.test(text)
       stack.push({
         level, name:text,
-        inferred: mixed ? undefined : /^(?:что приводят за|доводы в пользу|аргументы в пользу|что говорит за|что теория чинит)(?:$|[ :])/i.test(text) ? 'За'
+        inferred: mixed ? undefined : /^(?:что приводят за|доводы в пользу|аргументы в пользу|что говорит за)(?:$|[ :])/i.test(text) ? 'За'
           : /^(?:главные уязвимости|слабые места|аргументы против|что говорит против|главные возражения)(?:$|[ :])/i.test(text) ? 'Против' : parent?.inferred,
-        check: /^(?:вопросы для|что проверить|где вс[её] это может развалиться|граница доказательства|условия версии|что требует проверки)/i.test(text) || !!parent?.check,
+        kind: headingKind(text) ?? parent?.kind,
         montage: /^(?:страницы для монтажа|монтаж|монтажные указания)(?:$|[ :])/i.test(text),
         table: /^карта доказательности/i.test(text),
         side: mixed ? undefined : positive.test(text) ? 'За' : negative.test(text) ? 'Против' : parent?.side,
@@ -102,8 +105,8 @@ export function extract(file: string, markdown: string, names: RegExp | null, re
     }
     const sample = preview && !level && !raw.startsWith('|') && text.length > 10
     if (sample) preview = false
-    if (all || (relevant && (sample || linked || material || check || fact || side || year || detail))) {
-      rows.push({ file, line, text, mention, side, year, detail, level, check, evidence, section:parent?.name, inferred, fact:fact || material })
+    if (all || (relevant && (sample || linked || material || info.kind || fact || side || year || detail))) {
+      rows.push({ file, line, text, mention, side, year, detail, level, ...info, evidence, section:parent?.name, inferred, fact:fact || material })
     }
   }
   return rows

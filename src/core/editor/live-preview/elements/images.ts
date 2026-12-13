@@ -43,6 +43,7 @@ export class ImageWidget extends WidgetType {
   toDOM(view: EditorView) {
     const img = document.createElement('img')
     img.className = this.below ? 'lp-image lp-image-below' : 'lp-image'
+    img.dataset.originalSrc = this.src
     const copy = drawnCopy(this.src)
     // Twice its own size, said so: the copy takes the place the SVG would, and stays sharp on a dense screen and when zoomed.
     // Only `srcset`: a `src` beside it would be taken as the copy at 1x and shown twice as large.

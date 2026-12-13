@@ -57,24 +57,23 @@ export function grouped(rows: Passage[], query: string, primary: string[]) {
 }
 
 export function summary(entries: Passage[], args: Card[], details: Card[], facts: Passage[], primary: string[], script: string) {
-  const selected: {label:string; row:Card}[] = []
-  function add(label:string, rows:Card[], max=1) {
-    const files = new Set<string>()
-    const pool = rows.filter(r => !r.level && !r.text.startsWith('|---'))
-    for (const row of [...pool.filter(r => r.file === script || primary.includes(r.file)), ...pool]) {
-      if (files.size >= max) break
-      if (files.has(row.file) || selected.some(s => signature(s.row.text) === signature(row.text))) continue
-      files.add(row.file)
-      selected.push({label,row})
-    }
+  const groups = new Map<string,Card[]>()
+  function add(label:string, rows:Card[]) {
+    const main = (r:Card) => r.file === script || primary.includes(r.file)
+    const items = distinct(rows.filter(r => !r.level).sort((a,b) => Number(main(b))-Number(main(a))))
+    if (items.length) groups.set(label,items)
   }
   const relevant = args.filter(c => !primary.length || c.argument || c.file === script || primary.includes(c.file))
+  const focus = entries.filter(row => !primary.length || row.file === script || primary.includes(row.file))
+  add('Доказательства',focus.filter(r => r.kind === 'Доказательства'))
+  add('Предположения',focus.filter(r => r.kind === 'Предположения'))
+  add('Ограничения',focus.filter(r => r.kind === 'Ограничения' || r.limit))
+  add('Проверить',focus.filter(r => r.kind === 'Проверить'))
   add('В пользу', relevant.filter(c => (c.argument ?? c.side) === 'За'))
   add('Возражения', relevant.filter(c => (c.argument ?? c.side) === 'Против'))
-  add('Проверить', entries.filter(c => c.check))
-  add('Монтаж и детали', details)
-  add('Материалы', facts, 3)
-  return selected
+  add('Монтаж и детали', details.filter(r => !r.kind || !focus.some(item => r.file === item.file && r.text === item.text)))
+  add('Материалы', facts.filter(r => !r.kind))
+  return groups
 }
 
 // Break near ties in E5 with direct links and exact words. Preserve the confidence bands.

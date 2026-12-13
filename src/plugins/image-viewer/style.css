@@ -12,8 +12,20 @@
   cursor: zoom-in;
 }
 
-.image-view.actual-size img {
-  max-width: none;
-  max-height: none;
-  cursor: zoom-out;
+.inspect-images :is(img.lp-image,img.base-cover,.embed-card-image img) {cursor:zoom-in}
+dialog.photo-inspector {
+  position:fixed; inset:0; margin:0; width:100%; height:100%; max-width:none; max-height:none;
+  padding:0; border:0; border-radius:0; background:#101114; color:#f6f7fa; overflow:hidden;
+  user-select:none; overscroll-behavior:none;
 }
+.photo-inspector[open] {display:grid; grid-template-rows:minmax(0,1fr) auto auto}
+.photo-inspector::backdrop {background:#101114}
+.photo-stage {position:relative;overflow:hidden;touch-action:none;cursor:grab}
+.photo-stage:active {cursor:grabbing}
+.photo-stage img {position:absolute;left:50%;top:50%;max-width:none;max-height:none;transform-origin:center;pointer-events:none}
+.photo-hint {font-size:12px;text-align:center;padding:8px;color:#b8bcc8;white-space:pre-wrap}
+.photo-tools {display:flex;justify-content:center;align-items:center;gap:4px;padding:2px 4px max(10px,env(safe-area-inset-bottom));flex-wrap:wrap}
+.photo-tools button {border:0;background:#282931;color:white;font:16px system-ui;min-width:36px;height:36px;border-radius:9px;padding:0 9px;cursor:pointer}
+.photo-tools button:nth-child(2) {min-width:70px;font-size:14px;font-variant-numeric:tabular-nums}
+.photo-tools button:hover,.photo-tools button:focus-visible {background:#48435e}
+.photo-tools button:last-child {font-size:24px;margin-left:6px}

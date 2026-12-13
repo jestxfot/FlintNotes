@@ -24,6 +24,7 @@ function coverImage(ctx: ViewContext, original: string, local: string | null, st
   if (youtube && shown <= 320) (src = `${youtube[1]}mqdefault${youtube[2]}${youtube[3] ?? ''}`), (small = true)
   else if (Date.now() >= pausedUntil && !youtube) (src = local ? ctx.app.vault.thumbUrl(local, Math.ceil(shown)) : ctx.app.vault.thumbWebUrl(original, Math.ceil(shown))), (small = true)
   const img = h('img', { class: 'base-cover', src, alt: '', loading: 'lazy', decoding: 'async', style }) as HTMLImageElement
+  img.dataset.originalSrc = original
   if (small && src !== original) {
     img.addEventListener('load', () => (trouble = 0), { once: true })
     img.addEventListener(

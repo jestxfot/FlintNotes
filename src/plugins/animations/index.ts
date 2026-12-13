@@ -114,6 +114,7 @@ export default class Animations extends Plugin {
       }
     })
     const take = (img: HTMLImageElement) => {
+      if (img.dataset.originalQuality === 'true') return
       const state = this.shown.get(img)
       // The picture shows one of this plugin's own copies: nothing has changed.
       if (state && (img.src === state.copy?.light || img.src === state.copy?.still)) return

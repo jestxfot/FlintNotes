@@ -22,7 +22,7 @@
   const videos = $derived(book.tab === 'Ролики')
   const folders = $derived(book.folders.split('\n').map(f => f.trim().replace(/^\/+|\/+$/g, '')).filter(Boolean))
   let archives = $state(false)
-  let allQuestions = $state(false)
+  let category = $state('')
   let expanded = $state<string[]>([])
   let visible = $state(false)
   const selection = $derived.by(() => {
@@ -117,6 +117,8 @@
   const details = $derived.by(() => {
     const list = cards.filter(c => c.saved)
     for (const row of entries) {
+      if (row.file !== script && !query && primary.length && !primary.includes(row.file)) continue
+      if (row.file !== script && !query && row.detail && /(?:^|,)\s*(?:video|script)\s*(?:,|$)/i.test(String(app.metadata.get(row.file)?.frontmatter?.tags ?? ''))) continue
       if (!row.detail || list.some(c => same(c, row))) continue
       list.push({ ...cards.find(c => same(c, row)), ...row })
     }
@@ -158,9 +160,15 @@
     const hits = meaning.answer?.matches ?? []
     return rerank(hits, phrase, new Set(app.metadata.resolvedLinks.get(script)?.keys()), videos ? 0.8 : 0.75)
   })
-  const groups = $derived(grouped(entries.filter(r => r.fact || (r.file !== script && !r.side && !r.year && !r.detail && !r.check)), query, primary))
-  const questions = $derived(distinct(entries.filter(row => row.check)))
-  const digest = $derived(allQuestions ? questions.map(row => ({label:'Проверить', row})) : summary(questions, args, details.filter(row => !used(row)), groups.map(g => g.items[0]), primary, script))
+  const groups = $derived(grouped(entries.filter(r => r.fact || (r.file !== script && !r.side && !r.year && !r.detail && !r.kind)), query, primary))
+  const overview = $derived(summary(entries, args, details.filter(row => !used(row)), groups.map(g => g.items[0]), primary, script))
+  const digest = $derived([...overview].flatMap(([label,rows]) =>
+    (category ? category === label ? rows : [] : rows.slice(0,1)).map(row => ({label,row}))))
+  $effect(() => {
+    void category
+    limit = 30
+    scroll?.scrollTo(0,0)
+  })
   const sizes = $derived(new Map(groups.map(g => [g.file,g.items.length])))
   let allRelated = $state(false)
   const related = $derived(primary.filter(file => archives || !backup(file)).filter(file => !!app.vault.get(file)))
@@ -182,14 +190,16 @@
   let scroll = $state<HTMLElement>()
   $effect(() => {
     void book.tab
-    void key
+    void script
+    void book.local
+    void archives
     void phrase
     void status
     void section
     void detailQuery
     void side
     allRelated = false
-    allQuestions = false
+    category = ''
     expanded = []
     broader = false
     limit = 30
@@ -303,8 +313,8 @@
       </div>
       {#if book.semantic && meaning.error}<p role="alert">{meaning.error}</p>{/if}
       {#if failed || missing}<p role="alert">{failed ? 'Поиск недоступен.' : 'Не удалось прочитать заметок · ' + missing} Попробуйте обновить.</p>{/if}
-      {#if book.tab === 'Обзор' && allQuestions}
-        <button class="more" onclick={() => allQuestions = false}>Вернуться к обзору</button>
+      {#if book.tab === 'Обзор' && category}
+        <button class="more" onclick={() => category = ''}>Вернуться к обзору</button>
       {:else if book.tab === 'Обзор' && related.length}
         <section>
           <b>Связанные материалы</b>
@@ -318,16 +328,13 @@
       {/if}
       {#each results.slice(0, limit) as row, position (book.tab === 'Детали' ? JSON.stringify([row.file,row.text]) : position)}
         {@const card = cards.find(c => same(c, row))}
-        {@const body = book.semantic ? row.text : preview(row.text)}
+        {@const label = book.tab === 'Обзор' ? digest[position].label : ''}
+        {@const body = book.semantic ? row.text : preview(label === 'Ограничения' && row.limit ? row.limit : label && row.supports ? row.supports : row.text)}
         {#if book.tab === 'Обзор' && digest[position].label !== digest[position-1]?.label}
-          {@const label = digest[position].label}
           <div class="line heading">
             <h4>{label}</h4>
-            {#if label === 'Проверить' && !allQuestions && questions.length > 1}
-              <button onclick={() => allQuestions = true}>Все · {questions.length}</button>
-            {:else if label === 'В пользу' || label === 'Возражения'}
-              {@const group = label === 'В пользу' ? 'За' : 'Против'}
-              <button onclick={() => { side = group; book.show('Аргументы') }}>Все · {args.filter(c => (c.argument ?? c.side) === group).length}</button>
+            {#if !category && (overview.get(label)?.length ?? 0) > 1}
+              <button onclick={() => category = label}>Все · {overview.get(label)?.length}</button>
             {/if}
           </div>
         {/if}
@@ -342,8 +349,9 @@
             <small class:check={label !== 'Близкая тема'}>{label}</small>
           {/if}
           {#if book.tab === 'Факты' && !row.fact}<small>Выдержка из заметки</small>{/if}
+          {#if !label && row.kind}<small class="check">{row.kind}</small>{/if}
           {#if row.evidence}<small class="check">{evidenceLabels[row.evidence]}</small>{/if}
-          {#if row.section && (row.inferred || row.check || row.fact || row.detail)}
+          {#if row.section && (row.inferred || row.kind || row.fact || row.detail)}
             <small class="origin">{row.section}</small>
           {/if}
           {#if body.length > 230}

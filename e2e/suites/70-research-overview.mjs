@@ -4,10 +4,11 @@ export const vault = {
   files:{
     'Выпуск.md':'---\nlink:\n  - "[[Когда пришло письмо]]"\n---\n## Вводная\n> **Монтаж · не озвучивать.** Показать штемпель\n[[Соседняя версия]]\n## Где всё это может развалиться\n1. [serious] Неясно, кто видел адресата.\n',
     'Когда пришло письмо.md':[
-      '## Что приводят за раннюю доставку','- В письме указан понедельник.',
+      '## Что приводят за раннюю доставку','- В письме указан понедельник.', '- Цвет не доказывает дату.',
       '## Главные уязвимости','1. **Ошибка в дате.** Автор мог ошибиться.',
       '## Карта доказательности','| Материал | Что даёт |','|---|---|','| Письмо | [К] Видна дата |',
-      '| Конверт | [Т] Цвет выгорел |','## Вопросы для дальнейшей проверки','- Проверить чернила.',
+      '| Конверт | [Т] Цвет выгорел |','## Карта доказательности','| Материал | Статус | Что даёт | Чего не даёт |','|---|---|---|---|',
+      '| Штемпель | Сверено | Место отправки | Имя адресата |','## Вопросы для дальнейшей проверки','- Проверить чернила.', '- Найти оригинал.',
     ].join('\n'),
     'Соседняя версия.md':'## Против\n- Постороннее возражение\nФакт: Иной источник',
     'archive/Дубль.md':'Письмо из старой редакции\n'.repeat(40),
@@ -22,7 +23,14 @@ export async function run({page,ok}) {
   const item=text=>panel.locator('article').filter({hasText:text})
   await item('Автор мог ошибиться').waitFor()
   ok('primary sources only for overview arguments',await item('Постороннее').count()===0 && await item('понедельник').count()===1)
-  ok('editing cues and questions',await item('Показать штемпель').count()===1 && await item('Неясно').count()===1)
+  ok('editing cues and questions',await item('Показать штемпель').count()===1 && await item('Неясно').count()===0)
+  ok('weak evidence goes to limitations',await panel.locator('.heading').filter({hasText:'Ограничения'}).evaluate(el=>el.nextElementSibling.innerText.includes('не доказывает')))
+  ok('theory and evidence separate',await panel.locator('.heading').filter({hasText:'Предположения'}).evaluate(el=>el.nextElementSibling.innerText.includes('Цвет выгорел')) && await panel.locator('.heading').filter({hasText:'Доказательства'}).evaluate(el=>el.nextElementSibling.innerText.includes('Видна дата')))
+  for(const [label,yes,no] of [['Доказательства','Место отправки','Имя адресата'],['Ограничения','Имя адресата','Место отправки']]){
+    await panel.locator('.heading').filter({hasText:label}).getByRole('button').click()
+    ok('split evidence column '+label,await item(yes).count()===1 && await item(no).count()===0)
+    await panel.getByText('Вернуться к обзору').click()
+  }
   await panel.locator('.heading').filter({hasText:'Проверить'}).getByRole('button').click()
   await item('Проверить чернила').waitFor()
   await panel.getByText('Вернуться к обзору').click()
