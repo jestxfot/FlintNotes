@@ -44,3 +44,26 @@
 .rs-lore-red { text-decoration-style: wavy; text-decoration-color: var(--rs-red, #e5484d); }
 .rs-lore-yellow { text-decoration-style: wavy; text-decoration-color: var(--rs-yellow, #d39b00); }
 .rs-lore-blue { text-decoration-style: dotted; text-decoration-color: var(--rs-blue, #3b8ad9); }
+
+/* «Продолжи»: the model's paragraph, grey until Tab. */
+.rs-draft { margin: 4px 0 12px; padding: 4px 0 4px 10px; border-left: 2px dashed var(--accent); user-select: none; cursor: default; }
+.rs-draft-head { font-family: var(--font-ui); font-size: 0.78em; color: var(--text-faint); margin-bottom: 2px; }
+.rs-draft-body { color: var(--text-muted); font-style: italic; white-space: pre-wrap; }
+.rs-cite { color: var(--accent); font-style: normal; font-size: 0.7em; margin-left: 1px; cursor: help; }
+.rs-unsupported { text-decoration: underline wavy var(--color-red, #d33); text-decoration-skip-ink: none; }
+
+/* «Предложить разметку»: proposals with a checkbox per mark. */
+.rs-markup { width: min(860px, 96vw); max-height: 90dvh; padding: 18px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 14px; }
+.rs-markup[open] { display: flex; flex-direction: column; gap: 8px; }
+.rs-markup header, .rs-markup footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rs-markup footer { justify-content: flex-end; }
+.rs-markup h2 { margin: 2px 0; font-size: 1.1em; }
+.rs-markup small, .rs-status { color: var(--text-muted); font-size: 13px; }
+.rs-markup button { background: var(--bg-alt); color: var(--text); padding: 6px 12px; border-radius: 8px; }
+.rs-markup button:hover { background: var(--bg-hover); color: var(--accent); }
+.rs-markup .rs-apply:disabled { opacity: 0.5; }
+.rs-list { overflow: auto; display: grid; gap: 6px; }
+.rs-list section { border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; }
+.rs-choices { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 13px; }
+.rs-choices button { margin-left: auto; padding: 2px 8px; font-size: 12px; color: var(--text-faint); }
+.rs-line { margin-top: 4px; font-family: var(--font-mono, monospace); font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-muted); }

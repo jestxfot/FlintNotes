@@ -29,13 +29,13 @@ if (!process.env.FLINT_E2E_RELEASE && !fs.existsSync(path.join(ROOT, 'dist/index
   process.exit(1)
 }
 
-function startServer(vault, port) {
+function startServer(vault, port, llm) {
   // FLINT_E2E_RELEASE points at a built `release` folder to test that instead of the sources.
   const release = process.env.FLINT_E2E_RELEASE
   const server = spawn(process.execPath, release ? [path.join(release, 'server.mjs')] : ['--import', 'tsx', 'server/index.ts'], {
     cwd: release ? os.tmpdir() : ROOT,
     // The list of known vaults goes to a throwaway file, not to the user's own; so does what the server keeps between runs.
-    env: { ...process.env, FLINT_VAULT: vault, FLINT_PORT: String(port), FLINT_CONFIG: `${vault}.config.json`, FLINT_CACHE: `${vault}.cache` },
+    env: { ...process.env, FLINT_VAULT: vault, FLINT_PORT: String(port), FLINT_CONFIG: `${vault}.config.json`, FLINT_CACHE: `${vault}.cache`, FLINT_LLM_DIR: llm ?? `${vault}.llm` },
   })
   return new Promise((resolve, reject) => {
     let output = ''
@@ -74,7 +74,15 @@ for (const [index, file] of suites.entries()) {
   else fs.rmSync(vault, { recursive: true })
   // FLINT_E2E_PORT: where this run's ports start, so that runs of different suites can go side by side.
   const port = Number(process.env.FLINT_E2E_PORT || 4710) + index
-  const server = await startServer(vault, port)
+  // The local model: never the real one (slow, and not the same answer twice); a suite with `llm` gets e2e/fake-llama-server.mjs.
+  let llm
+  if (suite.llm) {
+    llm = `${vault}.llm`
+    fs.mkdirSync(path.join(llm, 'bin'), { recursive: true })
+    fs.writeFileSync(path.join(llm, 'bin/llama-server'), `#!/bin/sh\nexec "${process.execPath}" "${path.join(ROOT, 'e2e/fake-llama-server.mjs')}" "$@"\n`, { mode: 0o755 })
+    fs.writeFileSync(path.join(llm, 'model.gguf'), '')
+  }
+  const server = await startServer(vault, port, llm)
   // A suite of the phone's frame gets a phone: a finger instead of a mouse, a narrow screen.
   const page = await browser.newPage({ viewport: suite.viewport ?? { width: 1300, height: 1000 }, timezoneId: BROWSER_ZONE, ...(suite.phone ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : {}) })
   const errors = []

@@ -80,6 +80,15 @@ export interface ExternalPluginInfo {
   author?: string
 }
 
+/** A question to the local language model (server/llm.ts); the answer is streamed as plain text. */
+export interface LlmRequest {
+  messages: { role: 'system' | 'user' | 'assistant'; content: string }[]
+  max_tokens?: number
+  temperature?: number
+  /** Ask for a JSON object. */
+  json?: boolean
+}
+
 export interface SemanticRequest {
   query: string
   exclude: string

@@ -25,6 +25,7 @@ import { decide } from './policy'
 import { keptTrees, limiter } from './kept'
 import { Outbox } from './outbox'
 import { semanticSearch } from './semantic'
+import { llmAvailable, llmComplete, llmStop } from './llm'
 import { NoteStore } from './search'
 import { Perf } from './perf'
 import { PhoneReminders } from './reminders'
@@ -436,6 +437,30 @@ api.post('/search/semantic', async c => {
     throw new HTTPException(400, { message: 'Укажите текст и область поиска' })
   }
   return c.json(await semanticSearch(root(), storeOf(root()), body))
+})
+
+// The local language model: whether it is installed, and an answer streamed as plain text while it is written.
+api.get('/llm', c => c.json({ available: llmAvailable() }))
+api.post('/llm', async c => {
+  const body = await c.req.json().catch(() => null)
+  const messages = body?.messages
+  if (!Array.isArray(messages) || !messages.length || messages.length > 8 || messages.some((m: any) =>
+    !m || !['system', 'user', 'assistant'].includes(m.role) || typeof m.content !== 'string' || m.content.length > 24000)) {
+    throw new HTTPException(400, { message: 'Нужен текст вопроса' })
+  }
+  if (!llmAvailable()) return c.json({ unavailable: true }, 503)
+  const signal = c.req.raw.signal
+  c.header('content-type', 'text/plain; charset=utf-8')
+  c.header('cache-control', 'no-store')
+  return stream(c, async out => {
+    try {
+      for await (const piece of llmComplete({ messages, max_tokens: Number(body.max_tokens) || undefined, temperature: typeof body.temperature === 'number' ? body.temperature : undefined, json: !!body.json }, signal)) {
+        await out.write(piece)
+      }
+    } catch (error) {
+      if (!signal.aborted) await out.write('\n\u0000' + (error instanceof Error ? error.message : String(error)))
+    }
+  })
 })
 
 // What the notes' text says of the typed words (the page keeps the titles, tags and the rest to itself). Two steps: for each
@@ -1421,6 +1446,7 @@ async function stop(): Promise<void> {
   server.close()
   phoneServer?.close()
   stopReminders()
+  llmStop()
   // Saves that have begun are let finish: a note cut off mid-write would be lost.
   for (const until = Date.now() + 5000; writes > 0 && Date.now() < until; ) await new Promise((resume) => setTimeout(resume, 50))
   // The lists of files as they are now, for the next start.

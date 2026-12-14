@@ -1,4 +1,4 @@
-import type { SemanticRequest, SemanticResult, DirListing, ExternalPluginInfo, RemoteEvent, Tier, VaultEntry, VaultInfo } from '../../shared/protocol'
+import type { LlmRequest, SemanticRequest, SemanticResult, DirListing, ExternalPluginInfo, RemoteEvent, Tier, VaultEntry, VaultInfo } from '../../shared/protocol'
 import { cardOfHtml, youtubeCard, type Card } from '../../shared/cards'
 import { desktop } from './desktop'
 import { Events } from './events'
@@ -337,6 +337,14 @@ export class Vault extends Events<VaultEvents> {
   /** Every way the server has to a page, tried one by one: for finding out why a page does not open for it. */
   async netCheck(address: string): Promise<{ build: string; platform: string; steps: { step: string; ok: boolean; ms: number; result: string }[] }> {
     return (await request(`/api/net-check?url=${encodeURIComponent(address)}`)).json()
+  }
+
+  /** The local language model's answer as a stream of text (server/llm.ts); null when no model is installed. */
+  async complete(body: LlmRequest, signal?: AbortSignal): Promise<ReadableStream<Uint8Array> | null> {
+    const res = await fetch('/api/llm', { ...json(body), signal, headers: { 'content-type': 'application/json', ...(vaultInAddress ? { 'x-flint-vault': encodeURIComponent(vaultInAddress) } : {}) } })
+    if (res.status === 503) return null
+    if (!res.ok || !res.body) throw new Error((await res.text()) || res.statusText)
+    return res.body
   }
 
   async searchSemantic(body: SemanticRequest, signal?: AbortSignal): Promise<SemanticResult> {

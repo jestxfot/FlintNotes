@@ -1,9 +1,11 @@
 import { mount, unmount } from 'svelte'
 import { Plugin } from '../../api'
 import Desk from './Desk.svelte'
+import { continuation } from './continue'
 import { ghost } from './ghost'
 import { Library } from './library'
 import { lore } from './lore'
+import { markupDialog } from './markup'
 import { modes, type Mode } from './review'
 import './style.css'
 
@@ -31,7 +33,8 @@ export default class Research extends Plugin {
 
     const hints = ghost(app, library)
     const marks = lore(library)
-    this.registerEditorExtension([hints.extension, marks.extension])
+    const draft = continuation(app, library)
+    this.registerEditorExtension([hints.extension, marks.extension, draft.extension])
 
     const editor = (run: (view: NonNullable<typeof app.workspace.activeEditor>) => unknown) => () => {
       const view = app.workspace.activeEditor
@@ -52,6 +55,11 @@ export default class Research extends Plugin {
       id: 'lore-previous', name: 'Предыдущая пометка в тексте', hotkey: 'Shift+F8',
       callback: editor(async view => { if (!await marks.next(view, -1)) app.notice('Выше пометок нет') }),
     })
+
+    this.addCommand({ id: 'continue', name: 'Продолжи: следующий абзац (локальная модель)', hotkey: 'Alt+Period', scope: 'note', callback: editor(view => draft.actions.start(view)) })
+    this.addCommand({ id: 'continue-accept', name: 'Продолжи: вставить предложенный абзац', callback: editor(view => { if (!draft.actions.accept(view)) app.notice('Нет готового продолжения') }) })
+    this.addCommand({ id: 'continue-dismiss', name: 'Продолжи: убрать предложенный абзац', callback: editor(view => draft.actions.dismiss(view)) })
+    this.addCommand({ id: 'markup', name: 'Предложить разметку заметки (локальная модель)', scope: 'note', callback: editor(view => markupDialog(app, view)) })
 
     let close: (() => void) | undefined
     const open = async (initial: Mode) => {

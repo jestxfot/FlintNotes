@@ -1,7 +1,7 @@
 {
   "name": "flintnotes",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.3.1",
   "type": "module",
   "scripts": {
     "dev": "concurrently -k -n server,web -c blue,green \"npm:dev:server\" \"npm:dev:web\"",
@@ -10,6 +10,7 @@
     "build": "vite build",
     "start": "tsx server/index.ts",
     "semantic:install": "node scripts/semantic-install.mjs",
+    "llm:install": "node scripts/llm-install.mjs",
     "release": "node scripts/release.mjs",
     "installer": "node scripts/publish-build.mjs",
     "check": "svelte-check --tsconfig ./tsconfig.json",
