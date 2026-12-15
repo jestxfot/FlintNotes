@@ -31,6 +31,7 @@ import { Perf } from './perf'
 import { PhoneReminders } from './reminders'
 import { Thumbs, snapWidth } from './thumbs'
 import { TreeCache } from './tree-cache'
+import { discoverVaults, isVault } from './discover'
 
 // The vaults the user has opened are remembered between runs, outside any vault.
 const CONFIG = process.env.FLINT_CONFIG ?? path.join(os.homedir(), '.flintnotes.json')
@@ -50,6 +51,8 @@ interface Config {
   shell?: { key?: string }
   /** The time zone the notes' times (reminders) are written in, when this computer's own is another: `Europe/Moscow`. */
   timezone?: string
+  /** Vaults found on the disk that the owner took off the list (`vaults/forget`). */
+  hidden?: string[]
 }
 
 interface SystemCommands {
@@ -68,21 +71,61 @@ const validZone = (zone: string) => {
   }
 }
 
-async function readConfig(): Promise<Config> {
+/**
+ * The config is written whole at every start and every switch of vaults: a power cut in the middle of a plain write left an
+ * empty file, which used to read as «nothing configured» and was written back so (a new key for the window, the vaults gone).
+ * So it is written to a side file and renamed over (`writeConfigFile`), the last good one is kept as `.bak`, and a file that
+ * does not read is never taken for an empty config: the copy is used, and the broken file is kept aside.
+ */
+const CONFIG_BACKUP = CONFIG + '.bak'
+async function parseConfigFile(file: string): Promise<Record<string, any> | 'missing' | 'broken'> {
+  const text = await fs.readFile(file, 'utf8').catch((err: NodeJS.ErrnoException) => (err.code === 'ENOENT' ? null : ''))
+  if (text === null) return 'missing'
   try {
-    const data = JSON.parse(await fs.readFile(CONFIG, 'utf8'))
-    return {
-      vaults: Array.isArray(data.vaults) ? data.vaults.filter((v: unknown) => typeof v === 'string') : [],
-      current: data.current,
-      port: validPort(data.port) ? data.port : undefined,
-      proxy: typeof data.proxy === 'string' ? data.proxy : undefined,
-      systemCommands: data.systemCommands && typeof data.systemCommands === 'object' ? data.systemCommands : undefined,
-      phone: data.phone && typeof data.phone === 'object' ? { on: data.phone.on === true, port: validPort(data.phone.port) ? data.phone.port : undefined, key: typeof data.phone.key === 'string' && data.phone.key.length >= 16 ? data.phone.key : undefined, host: typeof data.phone.host === 'string' && net.isIP(data.phone.host) ? data.phone.host : undefined } : undefined,
-      shell: data.shell && typeof data.shell === 'object' && typeof data.shell.key === 'string' && data.shell.key.length >= 16 ? { key: data.shell.key } : undefined,
-      timezone: typeof data.timezone === 'string' && validZone(data.timezone) ? data.timezone : undefined,
-    }
+    const data = JSON.parse(text)
+    return data && typeof data === 'object' && !Array.isArray(data) ? data : 'broken'
   } catch {
-    return { vaults: [] }
+    return 'broken'
+  }
+}
+async function writeConfigFile(data: unknown): Promise<void> {
+  const side = CONFIG + '.tmp'
+  const handle = await fs.open(side, 'w')
+  try {
+    await handle.writeFile(JSON.stringify(data, null, 2))
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
+  // The file being replaced read well: it becomes the copy.
+  if (typeof (await parseConfigFile(CONFIG)) === 'object') await fs.copyFile(CONFIG, CONFIG_BACKUP).catch(() => {})
+  await fs.rename(side, CONFIG)
+}
+
+async function readConfig(): Promise<Config> {
+  let data = await parseConfigFile(CONFIG)
+  if (data === 'broken') {
+    const kept = CONFIG + '.broken-' + new Date().toISOString().replace(/[:.]/g, '-')
+    await fs.copyFile(CONFIG, kept).catch(() => {})
+    const backup = await parseConfigFile(CONFIG_BACKUP)
+    console.error(`${CONFIG} не читается (сохранён как ${kept})${typeof backup === 'object' ? ': беру копию ' + CONFIG_BACKUP : ''}`)
+    data = backup
+  } else if (data === 'missing') {
+    // Gone, not broken: a rename that did not happen leaves the copy.
+    const backup = await parseConfigFile(CONFIG_BACKUP)
+    if (typeof backup === 'object') data = backup
+  }
+  if (typeof data !== 'object') return { vaults: [] }
+  return {
+    vaults: Array.isArray(data.vaults) ? data.vaults.filter((v: unknown) => typeof v === 'string') : [],
+    current: data.current,
+    port: validPort(data.port) ? data.port : undefined,
+    proxy: typeof data.proxy === 'string' ? data.proxy : undefined,
+    systemCommands: data.systemCommands && typeof data.systemCommands === 'object' ? data.systemCommands : undefined,
+    phone: data.phone && typeof data.phone === 'object' ? { on: data.phone.on === true, port: validPort(data.phone.port) ? data.phone.port : undefined, key: typeof data.phone.key === 'string' && data.phone.key.length >= 16 ? data.phone.key : undefined, host: typeof data.phone.host === 'string' && net.isIP(data.phone.host) ? data.phone.host : undefined } : undefined,
+    shell: data.shell && typeof data.shell === 'object' && typeof data.shell.key === 'string' && data.shell.key.length >= 16 ? { key: data.shell.key } : undefined,
+    timezone: typeof data.timezone === 'string' && validZone(data.timezone) ? data.timezone : undefined,
+    hidden: Array.isArray(data.hidden) ? data.hidden.filter((v: unknown) => typeof v === 'string') : undefined,
   }
 }
 
@@ -233,11 +276,42 @@ async function remember(): Promise<void> {
   config.systemCommands = (await readConfig()).systemCommands
   config.current = defaultRoot
   if (!config.vaults.includes(defaultRoot)) config.vaults.push(defaultRoot)
-  await fs.writeFile(CONFIG, JSON.stringify(config, null, 2)).catch((err) => console.error(`Не удалось записать ${CONFIG}`, err))
+  config.hidden = config.hidden?.filter((dir) => dir !== defaultRoot)
+  await writeConfigFile(config).catch((err) => console.error(`Не удалось записать ${CONFIG}`, err))
 }
 
 await ensureVault(defaultRoot)
 await remember()
+
+/**
+ * Which vaults there are: the server finds them on its disk (discover.ts) under FLINT_VAULT_ROOTS (by default, for the
+ * service, the home folder), beside the ones opened before. The list kept in the config is the order and the memory of
+ * vaults outside the roots, not the truth: a lost config loses no vault. Remembered ones come first, so names stay put.
+ */
+const VAULT_ROOTS = (process.env.FLINT_VAULT_ROOTS ?? (SERVICE ? os.homedir() : '')).split(path.delimiter).filter(Boolean)
+const PROGRAM_HOME = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
+let discovered: string[] = []
+let discoveredAt = 0
+let discovering: Promise<void> | null = null
+function rediscover(): Promise<void> {
+  discovering ??= discoverVaults({ roots: VAULT_ROOTS, skip: [PROGRAM_HOME, ...(STATE_DIR ? [STATE_DIR] : [])] })
+    .then((dirs) => { discovered = dirs; discoveredAt = Date.now() })
+    .catch((err) => console.error('Не удалось поискать хранилища', err))
+    .finally(() => { discovering = null })
+  return discovering
+}
+/** The vaults, fresh within half a minute; an older list is answered at once and renewed behind. */
+async function freshVaults(): Promise<string[]> {
+  if (!discoveredAt) await rediscover()
+  else if (Date.now() - discoveredAt > 30_000) void rediscover()
+  return allVaults()
+}
+const allVaults = (): string[] => {
+  const hidden = new Set(config.hidden ?? [])
+  return [...config.vaults, ...discovered.filter((dir) => !config.vaults.includes(dir) && !hidden.has(dir))]
+}
+await rediscover()
+if (VAULT_ROOTS.length) console.log(`Хранилища на диске: ${discovered.length ? discovered.join(', ') : 'не найдены'}`)
 
 const api = new Hono()
 
@@ -261,12 +335,12 @@ const isLocal = (url: string) => {
 const RESERVED = new Set(['api', 'assets'])
 function vaultName(dir: string): string {
   const base = path.basename(dir) || 'vault'
-  const same = config.vaults.filter((one) => path.basename(one) === base)
+  const same = allVaults().filter((one) => path.basename(one) === base)
   const at = same.indexOf(dir)
   const name = at > 0 ? `${base}-${at + 1}` : base
   return RESERVED.has(name.toLowerCase()) ? `${name}-vault` : name
 }
-const vaultByName = (name: string) => config.vaults.find((dir) => vaultName(dir) === name)
+const vaultByName = (name: string) => allVaults().find((dir) => vaultName(dir) === name)
 
 api.use(async (c, next) => {
   // A client of the network (the Windows shell, a phone) has shown its key already (see `lanFetch`); its page comes from the server's address.
@@ -328,7 +402,7 @@ api.get('/vault', async (c) => {
 
 const vaultInfo = (dir: string): VaultInfo => ({ path: dir, name: vaultName(dir), current: dir === root(), exists: existsSync(dir) })
 
-api.get('/vaults', (c) => c.json(config.vaults.map(vaultInfo)))
+api.get('/vaults', async (c) => c.json((await freshVaults()).map(vaultInfo)))
 
 // Makes a folder known as a vault. Pages already open stay on their own vaults; the page that asked goes to the new one by its address.
 api.post('/vaults/open', async (c) => {
@@ -338,8 +412,8 @@ api.post('/vaults/open', async (c) => {
   }
   const dir = path.resolve(body.path.trim())
   const tier = tierOf(c)
-  // Which folders are vaults is the owner's to say, at the server itself (`flintnotes vault <folder>`); the window and phones only switch between them.
-  if (tier !== 'admin' && !config.vaults.includes(dir)) throw new HTTPException(403, { message: 'Новые хранилища добавляются только на сервере: flintnotes vault <папка>' })
+  // Which folders are vaults the server says (the ones it finds, and `flintnotes vault <folder>` for others); the window and phones only switch between them.
+  if (tier !== 'admin' && !(await freshVaults()).includes(dir)) throw new HTTPException(403, { message: 'Новые хранилища добавляются только на сервере: flintnotes vault <папка>' })
   const stat = await fs.stat(dir).catch(() => null)
   if (stat && !stat.isDirectory()) throw new HTTPException(400, { message: 'Это файл, а нужна папка' })
   if (!stat && !body.create) throw new HTTPException(404, { message: 'Такой папки нет' })
@@ -357,11 +431,13 @@ api.post('/vaults/forget', async (c) => {
   if (dir === root()) throw new HTTPException(400, { message: 'Это хранилище сейчас открыто' })
   if (dir === defaultRoot) throw new HTTPException(400, { message: 'Это хранилище открывается при запуске; сначала откройте другое' })
   config.vaults = config.vaults.filter((v) => v !== dir)
+  // One the server finds on its disk would come back by itself: it is kept off the list by name.
+  if (discovered.includes(dir)) config.hidden = [...new Set([...(config.hidden ?? []), dir])]
   void watchers.get(dir)?.close()
   watchers.delete(dir)
   trees.forget(dir)
   await remember()
-  return c.json(config.vaults.map(vaultInfo))
+  return c.json(allVaults().map(vaultInfo))
 })
 
 // The folders of the server's disk, to choose a vault among: only for the server's own computer (policy.ts).
@@ -371,7 +447,7 @@ api.get('/dirs', async (c) => {
   const at = path.resolve(asked ?? os.homedir())
   const stat = await fs.stat(at).catch(() => null)
   if (!stat?.isDirectory()) throw new HTTPException(404, { message: 'Такой папки нет' })
-  const entry = (dir: string) => ({ name: path.basename(dir) || dir, path: dir, vault: config.vaults.includes(dir) || existsSync(path.join(dir, '.obsidian')) || existsSync(path.join(dir, '.flint')) })
+  const entry = (dir: string) => ({ name: path.basename(dir) || dir, path: dir, vault: allVaults().includes(dir) || isVault(dir) })
   const found: ReturnType<typeof entry>[] = []
   for (const one of await fs.readdir(at, { withFileTypes: true }).catch(() => [])) {
     if (one.name.startsWith('.') || found.length >= 1000) continue
@@ -1388,7 +1464,7 @@ function startPhoneReminders(): void {
   if (!SERVICE || !STATE_DIR) return
   const kept = path.join(STATE_DIR, 'reminders.json')
   const reminders = new PhoneReminders({
-    vaults: () => config.vaults.filter((dir) => existsSync(dir)),
+    vaults: () => allVaults().filter((dir) => existsSync(dir)),
     notes: async (dir) => {
       watch(dir)
       return (await trees.list(dir)).filter((entry) => entry.kind === 'file' && entry.size < 2_000_000 && /\.md$/i.test(entry.path) && !entry.path.split('/').some((part) => part.startsWith('.'))).map((entry) => ({ path: entry.path, mtime: entry.mtime }))

@@ -14,7 +14,7 @@
   /** The folder being looked at on the server's disk; null while the chooser is closed. */
   let listing = $state.raw<DirListing | null>(null)
   let newFolder = $state('')
-  // Which folders are vaults is the owner's to say, on the server's own computer (`flintnotes vault <folder>`): from the Windows app
+  // Which folders are vaults the server says: it finds them on its disk (server/discover.ts); from the Windows app
   // or a phone the vaults that exist can be opened, and no more.
   const owner = app.vault.tier === 'admin'
 
@@ -69,7 +69,7 @@
 <dialog bind:this={dialog} {onclose} onclick={(event) => event.target === dialog && dialog.close()} aria-label="Хранилища">
   <button class="close" aria-label="Закрыть" onclick={() => dialog.close()}>×</button>
   <h2>Хранилища</h2>
-  <p class="hint">Хранилище — обычная папка с заметками на сервере. Здесь перечислены хранилища сервера.{owner ? '' : ' Новые добавляются только на самом сервере: команда flintnotes vault <папка>.'}</p>
+  <p class="hint">Хранилище — обычная папка с заметками на сервере. Сервер сам находит их на своём диске: это любая папка с .obsidian или .flint.</p>
 
   <div class="list">
     {#each vaults as vault (vault.path)}
