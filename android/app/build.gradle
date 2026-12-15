@@ -13,7 +13,8 @@ android {
         applicationId 'app.flintnotes'
         minSdk 26
         targetSdk 35
-        versionCode 1
+        // Grows with the version (0.3.2 → 302), so each build installs over the last one.
+        versionCode projectVersion.tokenize('.').collect { it as int }.inject(0) { sum, part -> sum * 100 + part }
         versionName projectVersion
     }
 
