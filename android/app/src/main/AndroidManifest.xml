@@ -10,6 +10,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- «Через 10 мин» of a reminder comes back on time: an app of reminders may set exact alarms (Android 13+); before that it is asked for. -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
 
     <application
         android:allowBackup="false"
@@ -45,6 +48,9 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps one connection to the user's own FlintNotes server on the home network, to show its reminders when the app is closed" />
         </service>
+
+        <!-- The buttons of a reminder's notification (Выполнено, Через 10 мин, Через час) and the alarm that brings it back. -->
+        <receiver android:name=".ReminderActions" android:exported="false" />
 
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter>

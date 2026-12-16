@@ -23,7 +23,9 @@ import { cardOfHtml } from '../shared/cards'
 import { checkWay, chooseProxy, computerProxy, describe, parseProxy, viaProxy, webFetch, webGet, youtubeVideo } from './web'
 import { decide } from './policy'
 import { keptTrees, limiter } from './kept'
-import { Outbox } from './outbox'
+import { Outbox, type Message as OutboxMessage } from './outbox'
+import { iso as isoDay } from '../src/plugins/tasks/dates'
+import { isDone, parseTaskLine, toggleTaskLine } from '../src/plugins/tasks/task'
 import { semanticSearch } from './semantic'
 import { llmAvailable, llmComplete, llmStop } from './llm'
 import { NoteStore } from './search'
@@ -998,7 +1000,7 @@ api.get('/reminders/stream', (c) => {
   const asked = c.req.query('since') ?? c.req.header('last-event-id') ?? '0'
   let after = asked === 'latest' ? outbox.latest() : Math.max(0, Number.parseInt(asked, 10) || 0)
   return streamSSE(c, async (stream) => {
-    const send = async (message: { id: number; time: number; title: string; body: string }) => {
+    const send = async (message: OutboxMessage) => {
       if (message.id <= after) return
       after = message.id
       await stream.writeSSE({ id: String(message.id), event: 'reminder', data: JSON.stringify(message) })
@@ -1014,6 +1016,30 @@ api.get('/reminders/stream', (c) => {
     }
     off()
   })
+})
+
+// A reminder ticked from the phone's notification («Выполнено»): the task's line in its note is ticked as the page ticks it
+// (toggleTaskLine: the date it was done, the next one of a repeating task above it). Only the line that was sent is ticked:
+// a note changed since then (the line moved, its words changed, it was ticked already) is left alone and the phone is told.
+api.post('/reminders/done', async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as { vault?: unknown; path?: unknown; line?: unknown; raw?: unknown }
+  const dir = typeof body.vault === 'string' ? vaultByName(body.vault) : undefined
+  if (!dir) throw new HTTPException(404, { message: 'Нет такого хранилища' })
+  if (typeof body.path !== 'string' || typeof body.raw !== 'string') throw new HTTPException(400, { message: 'Не сказано, какая задача' })
+  const abs = path.resolve(dir, body.path)
+  if (!isInside(dir, abs, false) || !/\.md$/i.test(abs)) throw new HTTPException(400, { message: 'Path is outside the vault' })
+  const task = parseTaskLine(body.raw)
+  if (!task) throw new HTTPException(400, { message: 'Это напоминание без флажка: отметить нечего' })
+  const text = await fs.readFile(abs, 'utf8').catch(() => null)
+  if (text === null) throw new HTTPException(404, { message: 'Заметки с этой задачей уже нет' })
+  const lines = text.split(/\r?\n/)
+  const asked = Number(body.line)
+  const at = lines[asked] === body.raw ? asked : lines.indexOf(body.raw)
+  if (at < 0) throw new HTTPException(409, { message: 'Задача в заметке изменилась: откройте заметку' })
+  if (isDone(task)) return c.json({ ok: true, already: true })
+  lines.splice(at, 1, ...toggleTaskLine(body.raw, isoDay(new Date())))
+  await fs.writeFile(abs, lines.join(text.includes('\r\n') ? '\r\n' : '\n'))
+  return c.json({ ok: true })
 })
 
 const sameOrigin = (c: Context) => {

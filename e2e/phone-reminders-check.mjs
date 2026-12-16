@@ -49,6 +49,8 @@ function world(files, settings = {}) {
   w.clock = at(10, 0, 14)
   await w.reminders.tick()
   ok('a reminder is sent when its time comes, with its words, its time and its note', w.sent.length === 1 && w.sent[0].body === 'call mom\n10:00 · Todo' && w.sent[0].title === 'Напоминание о задаче', JSON.stringify(w.sent))
+  const sent = w.sent[0] ?? {}
+  ok('a newer phone is told more: the words, the time, and the task (vault, note, line, the line as it was) to tick it and open its note', sent.words === 'call mom' && sent.at === at(10, 0, 14) && sent.task?.vault === 'v' && sent.task?.path === 'Todo.md' && sent.task?.line === 0 && sent.task?.raw === `- [ ] call mom ⏰ ${stamp(14, 10, 0)}` && sent.task?.plain === false, JSON.stringify(sent))
   w.clock = at(10, 5)
   await w.reminders.tick()
   await w.reminders.tick()

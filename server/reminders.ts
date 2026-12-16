@@ -17,12 +17,27 @@ export interface ReminderEnv {
   /** The `tasks` part of the vault's settings, as stored, or nothing. */
   settings(dir: string): Promise<unknown>
   /** Sends one message; false if it did not go (nothing is then marked as sent). */
-  send(message: { title: string; body: string }): Promise<boolean>
+  send(message: PhoneMessage): Promise<boolean>
   /** What was sent already, kept between starts; nothing for none. */
   load(): Promise<Sent | undefined>
   save(state: Sent): Promise<void>
   now(): number
   name(dir: string): string
+}
+
+/**
+ * One message for the phone. `title` and `body` are what an app of any version shows; a newer app shows `words` as the
+ * title, `at` as the time of the notification, and with `task` it can tick the task (`/api/reminders/done`) and open its note.
+ */
+export interface PhoneMessage {
+  title: string
+  body: string
+  /** The words of the task, without the marks of links. */
+  words?: string
+  /** When the reminder is for, ms. */
+  at?: number
+  /** Where the reminder lives: the vault's name, the note, the line (zero-based) and the line as it was then. */
+  task?: { vault: string; path: string; line: number; raw: string; plain: boolean }
 }
 
 /** What was sent: by the key of a reminder, the moment of the alert it was sent for. `since` is when sending began. */
@@ -101,7 +116,7 @@ export class PhoneReminders {
         const fresh = dueReminders(timed, settings, now).filter((due) => alertTime(due, settings) > state.since && (state.sent[prefix + due.key] ?? 0) < alertTime(due, settings))
         const separate = fresh.slice(0, MOST_AT_ONCE)
         for (const due of separate) {
-          if (!(await this.env.send(this.message(due)))) continue
+          if (!(await this.env.send(this.message(due, this.env.name(dir))))) continue
           state.sent[prefix + due.key] = alertTime(due, settings)
           went++
           changed = true
@@ -125,10 +140,18 @@ export class PhoneReminders {
   }
 
   /** What the phone shows: the words of the task, the time, and the note it is in. */
-  private message(due: Due): { title: string; body: string } {
+  private message(due: Due, vault: string): PhoneMessage {
     const when = `${pad(due.at.getHours())}:${pad(due.at.getMinutes())}`
     const note = due.task.path.slice(due.task.path.lastIndexOf('/') + 1).replace(/\.md$/i, '')
-    return { title: due.task.plain ? 'Напоминание' : 'Напоминание о задаче', body: `${plainWords(due.task.description) || 'Напоминание'}\n${when} · ${note}` }
+    const words = plainWords(due.task.description) || 'Напоминание'
+    const { path, line, raw } = due.task
+    return {
+      title: due.task.plain ? 'Напоминание' : 'Напоминание о задаче',
+      body: `${words}\n${when} · ${note}`,
+      words,
+      at: due.at.getTime(),
+      task: { vault, path, line, raw, plain: !!due.task.plain },
+    }
   }
 
   /** Looks every `every` ms; the returned function stops it. */

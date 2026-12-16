@@ -91,6 +91,20 @@ public final class MainActivity extends Activity {
                 return true;
             }
         }
+        // A touch on a reminder: its note, in the page (in with the key first, if its cookie is gone).
+        String open = intent.getStringExtra("open");
+        if (open != null) {
+            intent.removeExtra("open");
+            Link link = Link.saved(this);
+            if (link != null) {
+                cancelRetry();
+                ReminderService.start(this);
+                showWeb();
+                String cookie = CookieManager.getInstance().getCookie(link.origin);
+                web.loadUrl(cookie != null && cookie.contains("flint-") ? link.origin + open : link.enter());
+                return true;
+            }
+        }
         if (intent.getBooleanExtra("change", false)) {
             intent.removeExtra("change");
             showConnect(null);

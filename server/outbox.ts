@@ -3,12 +3,11 @@
 // are put here; the app (android/) reads them from a stream (`/api/reminders/stream`).
 
 import fs from 'node:fs/promises'
+import type { PhoneMessage } from './reminders'
 
-export interface Message {
+export interface Message extends PhoneMessage {
   id: number
   time: number
-  title: string
-  body: string
 }
 
 const KEEP = 200
@@ -42,8 +41,8 @@ export class Outbox {
     return this.next - 1
   }
 
-  push(message: { title: string; body: string }): Message {
-    const made: Message = { id: this.next++, time: this.now(), title: message.title, body: message.body }
+  push(message: PhoneMessage): Message {
+    const made: Message = { ...message, id: this.next++, time: this.now() }
     this.list.push(made)
     this.list = this.list.filter((one) => one.time > this.now() - FOR).slice(-KEEP)
     this.save()

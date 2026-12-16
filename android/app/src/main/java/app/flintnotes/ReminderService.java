@@ -27,7 +27,7 @@ import java.nio.charset.StandardCharsets;
  */
 public final class ReminderService extends Service {
     private static final String SERVICE_CHANNEL = "connection";
-    private static final String REMINDER_CHANNEL = "reminders";
+    private static final String REMINDER_CHANNEL = Reminders.CHANNEL;
     private static final int SERVICE_NOTIFICATION = 1;
 
     private Thread reader;
@@ -105,18 +105,6 @@ public final class ReminderService extends Service {
         else startForeground(SERVICE_NOTIFICATION, notification);
     }
 
-    private void remind(long id, String title, String body) {
-        Notification notification = new Notification.Builder(this, REMINDER_CHANNEL)
-                .setSmallIcon(R.drawable.ic_bell)
-                .setContentTitle(title)
-                .setContentText(body.split("\n")[0])
-                .setStyle(new Notification.BigTextStyle().bigText(body))
-                .setCategory(Notification.CATEGORY_REMINDER)
-                .setAutoCancel(true)
-                .setContentIntent(openApp(false))
-                .build();
-        getSystemService(NotificationManager.class).notify((int) (2 + id % 1_000_000), notification);
-    }
 
     /** One connection after another, until the service is stopped; a pause that grows (2 s to 30 s) between failures. */
     private void read() {
@@ -205,7 +193,7 @@ public final class ReminderService extends Service {
         try {
             JSONObject message = new JSONObject(json);
             long id = message.getLong("id");
-            remind(id, message.getString("title"), message.getString("body"));
+            Reminders.show(this, (int) (2 + id % 1_000_000), Reminders.of(message), null);
             Link.setLastMessage(this, id);
         } catch (org.json.JSONException ignored) {
             // Not a message of ours.
