@@ -370,11 +370,22 @@
 
   // A finger drawn sideways across the note pulls out a drawer: from the left the files, from the right the
   // right sidebar; drawn back across an open drawer, it sends it away.
+  // Two fingers drawn apart or together over a note resize its text, as Ctrl with the wheel or a touchpad's pinch
+  // does on a computer. The size follows the fingers at once and is kept when they lift.
+  let pinch: { distance: number; from: number; size: number } | null = null
+  const spread = (touches: TouchList) => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY)
   function touchStart(event: TouchEvent) {
     swipe = null
+    pinch = null
+    const target = event.target as Element
+    // Pictures, drawings and a table opened on the whole screen keep two fingers for themselves.
+    if (layout.mobile && event.touches.length === 2 && target.closest?.('.content') && !target.closest('img, canvas, svg, iframe, video, .ft-full')) {
+      const from = settings.get<number>('core', 'fontSize')
+      pinch = { distance: Math.max(1, spread(event.touches)), from, size: from }
+      return
+    }
     if (!layout.mobile || event.touches.length !== 1 || sheet || menu || suggest || settingsOpen || vaultsOpen || helpOpen || aboutOpen) return
     const touch = event.touches[0]
-    const target = event.target as Element
     if (!drawer) {
       if (!target.closest?.('.content') || scrollsSideways(target)) return
       // Picking text: its handles are dragged sideways too.
@@ -383,6 +394,12 @@
     swipe = { x: touch.clientX, y: touch.clientY, side: drawer, closing: !!drawer, on: false }
   }
   function touchMove(event: TouchEvent) {
+    if (pinch && event.touches.length === 2) {
+      event.preventDefault()
+      pinch.size = Math.min(32, Math.max(10, Math.round((pinch.from * spread(event.touches)) / pinch.distance)))
+      root.style.setProperty('--editor-font-size', `${pinch.size}px`)
+      return
+    }
     if (!swipe) return
     const touch = event.touches[0]
     let dx = touch.clientX - swipe.x
@@ -402,6 +419,10 @@
     pull = { side: swipe.side!, px: Math.min(width, Math.max(0, swipe.closing ? width + out : out)) }
   }
   function touchEnd() {
+    if (pinch) {
+      if (pinch.size !== pinch.from) settings.set('core', 'fontSize', pinch.size)
+      pinch = null
+    }
     if (swipe?.on && pull) {
       const out = pull.px > DRAWER_WIDTH() * (swipe.closing ? 0.6 : 0.35)
       drawer = out ? pull.side : null

@@ -88,8 +88,10 @@ export default class Minimap extends Plugin {
           const { view } = this
           if (!view.dom.isConnected) return
           const { doc } = view.state
-          // A phone's screen has no room for a map beside the text.
-          const show = doc.lines >= (get<number>('minLines') ?? 60) && !view.dom.closest('.app.phone')
+          // A phone's screen has no room for a map beside the text. Asked of the page (its phone frame), not of where
+          // the editor sits: a note drawn before it was put on screen, or brought back from the parked ones, has no
+          // phone frame around it yet, and kept the map.
+          const show = doc.lines >= (get<number>('minLines') ?? 60) && !document.documentElement.classList.contains('mobile')
           this.el.hidden = !show
           const width = Math.max(40, get<number>('width') ?? 90)
           if (show) shown.set(view, width)
@@ -192,6 +194,15 @@ export default class Minimap extends Plugin {
       },
     )
     this.registerEditorExtension([map, attributes])
+    // The page switching between the phone's frame and the computer's draws the maps again (shown, or gone).
+    // The page's classes change for other reasons too (a drag, the readable width): only the frame's change counts.
+    let phone = document.documentElement.classList.contains('mobile')
+    const frame = new MutationObserver(() => {
+      if (phone === (phone = document.documentElement.classList.contains('mobile'))) return
+      maps.forEach((one) => one.later(0))
+    })
+    frame.observe(document.documentElement, { attributeFilter: ['class'] })
+    this.register(() => frame.disconnect())
     // The settings are read when the picture is drawn; a change of them draws every map again.
     this.onSettingChange(() => maps.forEach((one) => one.later(0)))
     this.addCommand({ id: 'toggle', name: 'Показать или скрыть карту заметки', icon: 'map', scope: 'note', callback: () => this.setSetting('minLines', (get<number>('minLines') ?? 60) >= 100000 ? 60 : 100000) })

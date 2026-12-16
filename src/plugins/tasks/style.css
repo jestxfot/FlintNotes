@@ -1361,3 +1361,39 @@
 .alert-slide:focus-visible {
   outline: 2px solid var(--accent);
 }
+
+/* A list of tasks narrower than a line of its parts (a phone, a narrow pane): the task's text takes the whole
+   line and its dates and where it lives go to a line of their own below it, instead of squeezing the text
+   into a column a word wide. */
+.tasks-block {
+  container: tasks / inline-size;
+}
+
+@container tasks (max-width: 600px) {
+  .task-row {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  .task-row .task-text {
+    flex: 1 1 calc(100% - 28px);
+  }
+
+  .task-row .task-text + * {
+    margin-left: calc(1em + 8px);
+  }
+
+  .task-row .task-source {
+    max-width: 60%;
+    margin-left: auto;
+  }
+
+  .task-row .task-text + .task-source {
+    margin-left: calc(1em + 8px);
+  }
+}
+
+/* No pointer hovers on a phone: the pencil is always there, quietly. */
+html.mobile .task-edit {
+  opacity: 0.55;
+}

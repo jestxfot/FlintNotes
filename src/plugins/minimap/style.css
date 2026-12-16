@@ -48,3 +48,13 @@
 .cm-editor.has-note-map .cm-panels {
   margin-right: var(--map-width, 90px);
 }
+
+/* A phone has no room beside the text: the map is never there, whatever the drawing said last. */
+html.mobile .cm-editor .note-map {
+  display: none;
+}
+
+html.mobile .cm-editor.has-note-map .cm-scroller,
+html.mobile .cm-editor.has-note-map .cm-panels {
+  margin-right: 0;
+}

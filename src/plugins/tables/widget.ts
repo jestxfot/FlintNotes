@@ -23,7 +23,22 @@ export interface TableHost {
 }
 
 /** Row index of the header in cell coordinates. */
-const HEADER = -1
+export const HEADER = -1
+
+/**
+ * What the one who shows the table may take over: the table on the whole screen of a phone chooses a cell
+ * and edits it in a field of its own, and shows the menus as the phone's sheets.
+ */
+export interface TableHooks {
+  /** A cell was chosen to be edited; true when it is taken care of, and the cell is not edited in place. */
+  pick?(r: number, c: number): boolean
+  /** The menu of a cell; true when it was shown, otherwise the table's own menu at the pointer comes up. */
+  menu?(event: MouseEvent, items: MenuItem[], r: number, c: number): boolean
+  /** Called after every drawing of the table. */
+  drawn?(): void
+  /** A button that opens the table on the whole screen (shown on a phone only). */
+  expand?(): void
+}
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = '') => {
   const node = document.createElement(tag)
@@ -49,6 +64,7 @@ export class TableWidget {
     private root: HTMLElement,
     private host: TableHost,
     source: string,
+    private hooks: TableHooks = {},
   ) {
     this.written = source
     this.model = this.read(source)
@@ -70,6 +86,29 @@ export class TableWidget {
       true,
     )
     this.render()
+  }
+
+  /** The table's text as it is now in the note (or as this widget last wrote it). */
+  get source(): string {
+    return this.written
+  }
+
+  /** Whether the table is still in the note on screen: a table that left it can no longer write to the note. */
+  get connected(): boolean {
+    return this.root.isConnected
+  }
+
+  get rows(): number {
+    return this.model.rows.length
+  }
+
+  get columns(): number {
+    return this.model.columns.length
+  }
+
+  /** The column's name, type and choices. */
+  column(c: number): TableModel['columns'][number] {
+    return this.model.columns[c]
   }
 
   /** The note's text changed; redraw unless it is what this widget just wrote. */
@@ -99,6 +138,7 @@ export class TableWidget {
     const { model, host } = this
     if (this.broken) {
       this.root.replaceChildren(el('div', 'ft-error', 'Не получается прочитать таблицу. Нужны строка заголовков и строка-разделитель: | --- | --- |'))
+      this.hooks.drawn?.()
       return
     }
     const values = host.extended ? computeTable(model) : null
@@ -153,6 +193,12 @@ export class TableWidget {
     const scroll = el('div', 'ft-scroll')
     scroll.append(table, addColumn)
     this.root.replaceChildren(scroll, addRow)
+    if (this.hooks.expand) {
+      const expand = this.root.appendChild(el('button', 'ft-expand', '⤢ Открыть на весь экран'))
+      expand.title = 'Открыть таблицу на весь экран'
+      expand.onclick = () => this.hooks.expand!()
+    }
+    this.hooks.drawn?.()
   }
 
   /** Draws a body cell's content, as its column type shows it. */
@@ -188,11 +234,11 @@ export class TableWidget {
     return this.root.querySelector(`[data-r="${r}"][data-c="${c}"]`)
   }
 
-  private text(r: number, c: number): string {
+  text(r: number, c: number): string {
     return r === HEADER ? this.model.columns[c].name : this.model.rows[r][c]
   }
 
-  private setCell(r: number, c: number, text: string): boolean {
+  setCell(r: number, c: number, text: string): boolean {
     if (this.text(r, c) === text) return false
     if (r === HEADER) this.model.columns[c].name = text
     else this.model.rows[r][c] = text
@@ -202,6 +248,7 @@ export class TableWidget {
 
   /** Turns a cell into an input. Enter and Tab save and move on, Escape cancels. */
   private edit(r: number, c: number): void {
+    if (this.hooks.pick?.(r, c)) return
     const cell = this.cellEl(r, c)
     const column = this.model.columns[c]
     const current = this.text(r, c)
@@ -265,7 +312,7 @@ export class TableWidget {
   }
 
   /** The next (or previous) cell in reading order. Tab past the last cell adds a row. */
-  private neighbour(r: number, c: number, step: 1 | -1): { r: number; c: number } | undefined {
+  neighbour(r: number, c: number, step: 1 | -1): { r: number; c: number } | undefined {
     const columns = this.model.columns.length
     let index = (r + 1) * columns + c + step
     const spans = this.host.extended ? computeSpans(this.model) : null
@@ -281,15 +328,20 @@ export class TableWidget {
     return { r: row, c: index % columns }
   }
 
+  /** Writes what the model has and the text not yet (a row added by stepping past the last cell). */
+  flush(): void {
+    if (this.dirty) this.save()
+  }
+
   // ---- structure ----
 
-  private insertRow(at: number): void {
+  insertRow(at: number): void {
     this.model.rows.splice(at, 0, this.model.columns.map(() => ''))
     this.save()
     this.edit(at, 0)
   }
 
-  private insertColumn(at: number): void {
+  insertColumn(at: number): void {
     this.model.columns.splice(at, 0, { name: `Столбец ${this.model.columns.length + 1}`, align: null, type: 'text', options: [] })
     for (const row of this.model.rows) row.splice(at, 0, '')
     this.save()
@@ -354,7 +406,13 @@ export class TableWidget {
     })
   }
 
-  private menu(event: MouseEvent, r: number, c: number): void {
+  menu(event: MouseEvent, r: number, c: number): void {
+    const items = this.menuItems(r, c)
+    if (!this.hooks.menu?.(event, items, r, c)) showMenu(event, items)
+  }
+
+  /** What can be done with a cell, its row and its column. */
+  menuItems(r: number, c: number): MenuItem[] {
     const { model, host } = this
     const column = model.columns[c]
     const align = (value: Align, label: string, separator = false): MenuItem => ({
@@ -411,6 +469,6 @@ export class TableWidget {
         if (merged) items.push({ label: 'Разъединить', action: () => this.unmerge(r, c) })
       }
     }
-    showMenu(event, items)
+    return items
   }
 }
