@@ -8,6 +8,7 @@ export const vault = {
     'Table.md': '# Table\n\n| Name | Qty |\n| ---- | --- |\n| apple | 2 |\n| pear | 3 |\n\nafter\n',
     'Tasks.md':
       '# Tasks\n\n- [ ] https://example.com/a/very/long/link/that/goes/on/and/on/and/on 📅 2024-08-06\n- [ ] Кабель шнуры для диска и адаптер телефона 📅 2025-07-02\n\n```tasks\nnot done\n```\n',
+    'Links.md': '# Links\n\n| Name | Note |\n| ---- | ---- |\n| kiwi | see [[Fruit|Kiwi]] here |\n| lime | one | two |\n\nend\n',
     'Long.md': `# Long\n\n${Array.from({ length: 120 }, (_, i) => `line ${i}`).join('\n\n')}\n`,
   },
 }
@@ -79,6 +80,22 @@ export async function run(t) {
   await page.goBack()
   await wait(400)
   ok("the phone's back button closes the table and stays in the note", (await full.count()) === 0 && (await page.locator('.phone-name').innerText()) === 'Table')
+
+  // ---- a link with its own name ([[a|b]]) keeps its cell whole, and writing the table loses no word
+  await page.evaluate(() => app.workspace.openFile('Links.md'))
+  await page.waitForSelector(`${leaf} .ft`)
+  await wait(300)
+  await page.locator(`${leaf} .ft-expand`).tap()
+  await full.waitFor({ timeout: 3000 }).catch(() => {})
+  ok('a pipe inside [[…]] does not cut the cell', (await fullCell(0, 1).innerText()).includes('Kiwi') && (await fullCell(0, 1).innerText()).includes('here'), await fullCell(0, 1).innerText())
+  await fullCell(0, 0).tap()
+  await field.fill('kiwis')
+  await full.locator('.ft-full-ok').tap()
+  await wait(300)
+  await full.locator('.ft-full-done').tap()
+  await wait(300)
+  const links = await noteText()
+  ok('written back, the link keeps its name (as [[a\\|b]]) and the extra cell its words', links.includes('| kiwis') && links.includes('see [[Fruit\\|Kiwi]] here') && links.includes('one \\| two'), links)
 
   // ---- a list of tasks: the text takes the whole width, its dates go below it
   await page.evaluate(() => app.workspace.openFile('Tasks.md'))

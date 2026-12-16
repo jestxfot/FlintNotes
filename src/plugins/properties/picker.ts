@@ -381,13 +381,24 @@ export function attachPicker(options: PickerOptions): void {
   let family: Family | null = null
   let layout: Layout | null = null
   let gathered = false
-  let shown: (Choice | 'new')[] = []
+  let shown: (Choice | 'new' | 'write')[] = []
   let at = -1
   let opening = 0
   let watch: ReturnType<typeof setInterval> | undefined
   const excerpts = new Map<string, string>()
   const modeKey = 'flint:picker:' + fold(key)
-  const mode = (): Mode => (localStorage.getItem(modeKey) as Mode | null) ?? layout?.mode ?? 'table'
+  const mode = (): Mode => (localStorage.getItem(modeKey) as Mode | null) ?? layout?.mode ?? (full ? 'cards' : 'table')
+
+  /**
+   * On a phone the choice is made on the whole screen: a bar with a way back and a search field of its own, then the
+   * values (the family's cards or rows) as large as a finger needs. The note's field only opens it; typing is done in
+   * the search field, and the phone's back button closes it with nothing chosen.
+   */
+  let full: { search: HTMLInputElement; pane: HTMLElement; onBack: () => void } | null = null
+  /** Where the list is drawn: the popup itself, or the part of the whole screen below its bar. */
+  const pane = () => full?.pane ?? popup
+  /** What is typed to narrow the list: in the search field of the whole screen, or in the note's field. */
+  const typedText = () => (full ? full.search.value : input.value)
 
   const close = () => {
     opening++
@@ -395,6 +406,12 @@ export function attachPicker(options: PickerOptions): void {
     popup = null
     at = -1
     clearInterval(watch)
+    if (full) {
+      const { onBack } = full
+      full = null
+      window.removeEventListener('popstate', onBack)
+      if (history.state?.flintPicker) history.back()
+    }
   }
 
   /** What there is to choose from, worked out when the list opens. */
@@ -463,13 +480,13 @@ export function attachPicker(options: PickerOptions): void {
   const open = async () => {
     const ticket = ++opening
     await gather()
-    if (ticket !== opening || document.activeElement !== input) return
+    if (ticket !== opening || (!full && document.activeElement !== input)) return
     draw()
   }
 
   /** The choices that match what is typed, best first. */
   const ranked = (): Choice[] => {
-    const typed = fold(input.value)
+    const typed = fold(typedText())
     const now = Date.now()
     const recency = (c: Choice) => (c.last ? 3 * Math.exp(-(now - c.last) / (30 * DAY)) : 0)
     const quality = (c: Choice) => (!typed ? 1 : fold(c.label).startsWith(typed) ? 3 : c.words.includes(' ' + typed) ? 2 : c.words.includes(typed) ? 1 : 0)
@@ -483,6 +500,7 @@ export function attachPicker(options: PickerOptions): void {
   const place = () => {
     if (!popup) return
     if (!input.isConnected) return close()
+    if (full) return
     const box = input.getBoundingClientRect()
     const rich = popup.classList.contains('pick')
     const width = rich ? Math.min(RICH_WIDTH, window.innerWidth - 32) : Math.min(560, Math.max(260, box.width))
@@ -534,10 +552,15 @@ export function attachPicker(options: PickerOptions): void {
 
   // The field is given the value chosen before it is written: writing moves the focus away, and the field then reports
   // a change of its own, which must say the same thing (an emptied field would undo the choice).
-  const choose = (item: Choice | 'new') => {
-    const typed = input.value.trim()
+  const choose = (item: Choice | 'new' | 'write') => {
+    const typed = typedText().trim()
     close()
     if (item === 'new') return void create(typed)
+    if (item === 'write') {
+      // A value of its own, typed on the whole screen of a phone: written as typed.
+      input.value = typed
+      return options.pick(typed)
+    }
     input.value = item.value
     options.pick(item.value)
   }
@@ -548,6 +571,7 @@ export function attachPicker(options: PickerOptions): void {
     if (!pane) return
     const item = shown[at] ?? shown[0]
     pane.replaceChildren()
+    if (item === 'write') return
     if (!item || item === 'new') {
       pane.append(el('div', 'pick-preview-empty', item === 'new' ? 'Новая заметка появится в «' + (family?.title ?? '') + '»' : 'Ничего не выбрано'))
       return
@@ -611,7 +635,7 @@ export function attachPicker(options: PickerOptions): void {
   }
 
   const draw = () => {
-    const typed = input.value.trim()
+    const typed = typedText().trim()
     const list = ranked()
     const fam = family
     const lay = layout
@@ -623,15 +647,31 @@ export function attachPicker(options: PickerOptions): void {
       watch = setInterval(place, 400)
     }
     popup.classList.toggle('pick', !!fam && !!lay)
-    popup.replaceChildren()
+    const into0 = pane()!
+    into0.replaceChildren()
     at = -1
     if (!fam || !lay) {
       // Values with no family: a short list (before anything is typed only a few: it must not cover the note), each with how it was used.
-      shown = list.slice(0, typed ? 40 : 7)
-      if (!shown.length) return close()
+      // On the whole screen of a phone there is room for more, and what is typed can be written as it is.
+      shown = list.slice(0, typed ? 40 : full ? 40 : 7)
+      if (full && typed && !list.some((c) => fold(c.label) === fold(typed) || fold(c.value) === fold(typed))) shown.unshift('write')
+      if (!shown.length) {
+        if (!full) return close()
+        into0.append(el('div', 'pick-nothing', choices.length ? 'Ничего не нашлось' : 'Значений ещё не было — напишите своё в поле сверху'))
+        return
+      }
+      // The whole screen says whose value is chosen: the note's field it came from is hidden under it.
+      if (full) into0.append(el('div', 'pick-section', choices.length && !typed ? 'Было в «' + key + '»' : '«' + key + '»'))
       shown.forEach((item, i) => {
         if (item === 'new') return
-        const row = popup!.appendChild(el('button', 'props-suggest-row'))
+        if (item === 'write') {
+          const row = into0.appendChild(el('button', 'pick-new'))
+          row.dataset.at = String(i)
+          row.append(app.icons.draw('check'), el('span', '', 'Записать «' + typed + '»'))
+          row.onmousedown = () => choose('write')
+          return
+        }
+        const row = into0.appendChild(el('button', 'props-suggest-row'))
         row.dataset.at = String(i)
         const look = tags ? app.icons.look('tag', item.label) : item.path ? app.icons.look('file', item.path) : undefined
         const name = row.appendChild(el('span', 'props-suggest-name', item.label))
@@ -656,7 +696,7 @@ export function attachPicker(options: PickerOptions): void {
     shown = [...used, ...rest, ...(typed && !exact ? (['new'] as const) : [])]
 
     // The head: whose values these are, how many, and the switch between cards and a table.
-    const head = popup.appendChild(el('div', 'pick-head'))
+    const head = into0.appendChild(el('div', 'pick-head'))
     const look = fam.hub ? app.icons.look('file', fam.hub) : fam.base ? app.icons.look('file', fam.base) : undefined
     head.append(app.icons.draw(look?.icon ?? (lay.image ? 'gallery-vertical-end' : 'table'), look?.color))
     const title = head.appendChild(el('span', 'pick-title', fam.title))
@@ -677,7 +717,7 @@ export function attachPicker(options: PickerOptions): void {
       }
     }
 
-    const body = popup.appendChild(el('div', 'pick-body'))
+    const body = into0.appendChild(el('div', 'pick-body'))
     const scroller = body.appendChild(el('div', 'pick-list' + (cards ? ' is-cards' : '')))
     const columns = lay.columns
     if (cards) scroller.style.setProperty('--pick-ratio', String(1 / lay.ratio))
@@ -694,6 +734,7 @@ export function attachPicker(options: PickerOptions): void {
         scroller.append(el('div', 'pick-section', i === 0 ? 'Было в «' + key + '»' : 'Ещё в «' + fam.title + '»'))
         into = grid()
       }
+      if (item === 'write') return
       if (item === 'new') {
         const row = scroller.appendChild(el('button', 'pick-new'))
         row.dataset.at = String(i)
@@ -729,9 +770,10 @@ export function attachPicker(options: PickerOptions): void {
       hover(row, i)
     })
     if (!shown.length) scroller.append(el('div', 'pick-nothing', 'Ничего не нашлось'))
-    body.append(el('aside', 'pick-preview'))
-    const foot = popup.appendChild(el('div', 'pick-foot'))
-    foot.append(el('span', '', '↑↓ выбрать · Enter вставить · Esc закрыть'))
+    // A phone has no room beside the list for the larger look at a note, and no arrows to move by.
+    if (!full) body.append(el('aside', 'pick-preview'))
+    const foot = into0.appendChild(el('div', 'pick-foot'))
+    if (!full) foot.append(el('span', '', '↑↓ выбрать · Enter вставить · Esc закрыть'))
     if (fam.base) {
       const base = fam.base
       const openBase = foot.appendChild(el('button', 'pick-open', 'Открыть ' + paths.basename(base)))
@@ -753,17 +795,64 @@ export function attachPicker(options: PickerOptions): void {
     return n < 0 ? cardsShown.length : n
   }
 
-  input.addEventListener('focus', () => void open())
+  const phone = () => document.documentElement.classList.contains('mobile')
+
+  /** Opens the choice on the whole screen of a phone (see `full`). */
+  const openFull = () => {
+    if (full) return
+    popup?.remove()
+    popup = document.body.appendChild(el('div', 'props-suggest pick-full'))
+    popup.setAttribute('role', 'dialog')
+    popup.setAttribute('aria-modal', 'true')
+    popup.setAttribute('aria-label', 'Значение «' + key + '»')
+    const bar = popup.appendChild(el('div', 'pick-full-top'))
+    const back = bar.appendChild(el('button', 'pick-full-back'))
+    back.setAttribute('aria-label', 'Назад')
+    back.append(app.icons.draw('arrow-left'))
+    back.onclick = () => close()
+    const search = bar.appendChild(el('input', 'pick-full-search'))
+    search.type = 'search'
+    search.placeholder = tags ? 'Найти или добавить тег' : 'Найти или написать своё'
+    search.enterKeyHint = 'done'
+    search.addEventListener('input', () => gathered && draw())
+    search.addEventListener('keydown', keys)
+    const area = popup.appendChild(el('div', 'pick-full-pane'))
+    clearInterval(watch)
+    const onBack = () => close()
+    full = { search, pane: area, onBack }
+    // The phone's back button (and the browser's) closes the choice first, before it leaves the note.
+    history.pushState({ flintPicker: true }, '', location.href)
+    window.addEventListener('popstate', onBack)
+    // The note's field gives way: its keyboard goes down and the values are seen whole; the search field is touched to type.
+    input.blur()
+  }
+
+  // A phone's keyboard does not come up for the note's field, which only opens the whole screen.
+  input.addEventListener('pointerdown', () => {
+    if (phone()) input.inputMode = 'none'
+  })
+  input.addEventListener('focus', () => {
+    if (phone()) openFull()
+    void open()
+  })
   input.addEventListener('input', () => {
     if (gathered && popup) draw()
     else void open()
   })
   input.addEventListener('blur', () => {
+    // Leaving for the search field of the whole screen does not close it.
+    if (full) return
     close()
     gathered = false
   })
-  input.addEventListener('keydown', (event) => {
+  input.addEventListener('keydown', (event) => keys(event))
+  function keys(event: KeyboardEvent): void {
     if (event.key === 'Escape') return close()
+    if (full && event.key === 'Enter' && at < 0 && shown.length && typedText().trim()) {
+      // Enter in the search field takes the best match, or what is typed.
+      event.preventDefault()
+      return choose(shown[0])
+    }
     if (!popup || !shown.length) return
     const cards = !!popup.querySelector('.pick-card')
     const down = event.key === 'ArrowDown'
@@ -777,5 +866,5 @@ export function attachPicker(options: PickerOptions): void {
       event.preventDefault()
       choose(shown[at])
     }
-  })
+  }
 }

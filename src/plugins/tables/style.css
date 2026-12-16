@@ -195,14 +195,26 @@ html.mobile .ft .ft-scroll {
 }
 
 html.mobile .ft-expand {
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
   margin-top: 6px;
-  padding: 6px 12px;
-  border-radius: 999px;
-  background: var(--bg-alt);
-  color: var(--text-muted);
-  font-size: 13px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg));
+  color: var(--accent);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* A narrow column on a phone breaks between words, not inside them («Демонта / ж стены»): the column is at
+   least as wide as its longest word, and the table scrolls sideways when the words do not fit. */
+html.mobile .ft th,
+html.mobile .ft td {
+  overflow-wrap: break-word;
 }
 
 /* ---- the table on the whole screen */

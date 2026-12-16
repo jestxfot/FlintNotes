@@ -184,6 +184,22 @@
   opacity: 1;
 }
 
+/* No pointer hovers on a phone: the pencil that changes a value given as a link is always there, large enough for a
+   finger (a touch on the link itself opens its note). */
+html.mobile .props-edit {
+  display: grid;
+  flex: none;
+  place-items: center;
+  min-width: 40px;
+  min-height: 36px;
+  margin-left: auto;
+  border-radius: 10px;
+  background: var(--bg-alt);
+  color: var(--text-muted);
+  font-size: 18px;
+  opacity: 1;
+}
+
 .props .inline-link {
   cursor: pointer;
 }
@@ -645,4 +661,159 @@
 
 .pick-open:hover {
   color: var(--accent);
+}
+
+/* ---- The value picker on the whole screen of a phone */
+
+.props-suggest.pick-full {
+  top: 0;
+  right: 0;
+  bottom: auto;
+  left: 0;
+  z-index: 56;
+  width: auto !important;
+  max-width: none;
+  height: var(--visible-height, 100dvh);
+  max-height: none !important;
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  overflow: hidden;
+  border: none;
+  border-radius: 0;
+  background: var(--bg);
+  box-shadow: none;
+  font: 16px var(--font-ui);
+  animation: pick-full-in 0.18s ease-out;
+}
+
+@keyframes pick-full-in {
+  from {
+    opacity: 0;
+    translate: 0 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .props-suggest.pick-full {
+    animation: none;
+  }
+}
+
+.pick-full-top {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.pick-full-back {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  color: var(--text);
+}
+
+.pick-full-search {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  outline: none;
+  background: var(--bg-alt);
+  color: var(--text);
+  font: 16px var(--font-ui);
+}
+
+.pick-full-search:focus {
+  border-color: var(--accent);
+}
+
+/* Below the bar: the list fills the rest of the screen and scrolls by itself. */
+.pick-full-pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: 4px 8px 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.pick-full.pick .pick-full-pane {
+  padding: 0;
+  overflow: hidden;
+}
+
+.pick-full .pick-head {
+  padding: 10px 12px;
+}
+
+.pick-full .pick-mode {
+  width: 40px;
+  height: 34px;
+}
+
+.pick-full .pick-list {
+  padding: 4px 10px 12px;
+}
+
+/* Rows a finger can hit: plain values, and the family's rows with only the picture, the name and the use. */
+.pick-full .props-suggest-row {
+  min-height: 52px;
+  padding: 10px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  border-radius: 0;
+}
+
+.pick-full .pick-row {
+  grid-template-columns: 56px minmax(0, 1fr) auto;
+  min-height: 60px;
+  padding: 8px 4px !important;
+}
+
+.pick-full .pick-row > .pick-cell,
+.pick-full .pick-header {
+  display: none !important;
+}
+
+.pick-full .pick-row .pick-cover {
+  width: 56px;
+  height: 42px;
+}
+
+.pick-full .pick-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.pick-full .pick-card {
+  border: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-alt);
+}
+
+.pick-full .pick-card .props-suggest-name {
+  font-size: 15px;
+}
+
+.pick-full .pick-new {
+  min-height: 52px;
+  margin: 6px 0;
+  font-size: 16px;
+}
+
+.pick-full .pick-foot {
+  justify-content: center;
+  padding: 10px 12px;
+  font-size: 14px;
+}
+
+.pick-full .pick-foot:empty {
+  display: none;
 }

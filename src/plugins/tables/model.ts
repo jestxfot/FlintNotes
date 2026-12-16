@@ -28,18 +28,31 @@ export const COLUMN_TYPES: { type: ColumnType; label: string }[] = [
   { type: 'select', label: 'Список' },
 ]
 
-/** Splits a table line into cells; `\|` is a literal pipe. */
+/**
+ * Splits a table line into cells; `\|` is a literal pipe. So is a pipe inside `[[…]]`: the name shown for a link
+ * (`[[Canon/Games/FNAF 3|FNAF 3]]`) is often written in a table without the backslash, and cutting the cell
+ * there lost the rest of the row the next time the table was written.
+ */
 function splitRow(line: string): string[] {
   let text = line.trim()
   if (text.startsWith('|')) text = text.slice(1)
   if (text.endsWith('|') && !text.endsWith('\\|')) text = text.slice(0, -1)
   const cells: string[] = []
   let cell = ''
+  let link = false
   for (let i = 0; i < text.length; i++) {
     if (text[i] === '\\' && text[i + 1] === '|') {
       cell += '|'
       i++
-    } else if (text[i] === '|') {
+    } else if (text.startsWith('[[', i) && !link) {
+      link = true
+      cell += '[['
+      i++
+    } else if (text.startsWith(']]', i) && link) {
+      link = false
+      cell += ']]'
+      i++
+    } else if (text[i] === '|' && !link) {
       cells.push(cell.trim())
       cell = ''
     } else cell += text[i]
@@ -70,7 +83,10 @@ export function parseTable(source: string, extended: boolean): TableModel | null
   })
   const rows = lines.slice(2).map((line) => {
     const cells = splitRow(line)
-    // Every row has exactly as many cells as there are columns.
+    // Every row has exactly as many cells as there are columns. What a row has past the last column stays in
+    // its last cell, joined by a pipe: written back, the table keeps every word that was in it.
+    const extra = cells.slice(columns.length).filter(Boolean)
+    if (extra.length) cells[columns.length - 1] = [cells[columns.length - 1] ?? '', ...extra].join(' | ')
     return columns.map((_, i) => cells[i] ?? '')
   })
   return { columns, rows }

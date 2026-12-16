@@ -194,7 +194,7 @@ export class TableWidget {
     scroll.append(table, addColumn)
     this.root.replaceChildren(scroll, addRow)
     if (this.hooks.expand) {
-      const expand = this.root.appendChild(el('button', 'ft-expand', '⤢ Открыть на весь экран'))
+      const expand = this.root.appendChild(el('button', 'ft-expand', '⤢  Открыть таблицу на весь экран'))
       expand.title = 'Открыть таблицу на весь экран'
       expand.onclick = () => this.hooks.expand!()
     }
