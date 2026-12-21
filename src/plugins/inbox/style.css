@@ -1,0 +1,31 @@
+/* The inbox tab: what was caught and waits to be sorted. */
+.inbox { max-width: 760px; margin: 0 auto; padding: 24px 20px 48px; font-family: var(--font-ui); }
+.inbox-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.inbox-head h1 { margin: 0; font-size: 24px; }
+.inbox-count { margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: var(--bg-hover); color: var(--text-muted); font-size: 13px; font-weight: 500; vertical-align: middle; }
+.inbox-nav { display: flex; flex-wrap: wrap; gap: 6px; }
+.inbox-nav button, .inbox-actions button, .inbox-capture button {
+  display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border: 1px solid var(--border); border-radius: var(--radius-m); color: var(--text-muted); font-size: 13px;
+}
+.inbox-nav button:hover, .inbox-actions button:hover { background: var(--bg-hover); color: var(--text); }
+.inbox-nav svg, .inbox-actions svg { width: 15px; height: 15px; }
+.inbox-capture { display: flex; gap: 8px; margin: 18px 0 8px; }
+.inbox-capture input { flex: 1; min-width: 0; padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--radius-m); background: var(--bg-alt); color: var(--text); font: inherit; font-size: 15px; }
+.inbox-capture input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.inbox-capture button { background: var(--accent); border-color: var(--accent); color: var(--text-on-accent, #fff); }
+.inbox-capture button:disabled { opacity: .5; }
+.inbox-group h2 { margin: 22px 0 6px; color: var(--text-muted); font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.inbox-group ul { margin: 0; padding: 0; list-style: none; }
+.inbox-item { padding: 8px 0; border-bottom: 1px solid var(--border); }
+.inbox-text { display: flex; gap: 6px; align-items: baseline; width: 100%; padding: 2px 0; text-align: left; color: var(--text); font-size: 15px; line-height: 1.45; }
+.inbox-text svg { width: 15px; height: 15px; align-self: center; }
+.inbox-box { color: var(--text-muted); }
+.inbox-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.inbox-actions .inbox-remove { margin-left: auto; border-color: transparent; }
+.inbox-actions .inbox-remove:hover { color: var(--color-red); }
+.inbox-muted { color: var(--text-muted); font-size: 13px; }
+.inbox-empty { margin: 28px 0; color: var(--text-muted); text-align: center; line-height: 1.6; }
+.inbox-empty kbd { padding: 1px 5px; border: 1px solid var(--border); border-radius: 4px; font-size: 12px; }
+/* On a phone the buttons are fingers' size and the list fills the screen. */
+html.mobile .inbox { padding: 14px 12px 40px; }
+html.mobile .inbox-actions button { padding: 8px 12px; }

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { path, watch, type App } from '../../api'
+  import { path, renderInline, watch, type App, type Moment } from '../../api'
   import { objectFields, type TypeDef } from './model'
   import type { Registry } from './registry'
 
@@ -64,6 +64,49 @@
     return { note, asType, type, out: grouped(out), back: grouped(back), fields, objects: asType ? registry.objects(asType) : [] }
   })
 
+  /**
+   * The journal of a note (ICOR's «find it again through the project»): the lines of daily notes that link to it,
+   * newest day first. Read from the notes' texts, which come from the server for days not opened here.
+   */
+  let journal = $state<{ path: string; line: number; text: string; day: string; label: string }[]>([])
+  $effect(() => {
+    const note = view?.note
+    const daily = app.services.get<{ dateOf(p: string): Moment | null }>('daily-notes')
+    if (!note || !daily) {
+      journal = []
+      return
+    }
+    const sources = [...app.metadata.backlinks(note).keys()].filter((source) => source !== note && daily.dateOf(source)?.isValid())
+    let stale = false
+    void app.metadata.readMany(sources).then((texts) => {
+      if (stale) return
+      const out: typeof journal = []
+      for (const source of sources) {
+        const lines = texts.get(source)?.split(/\r?\n/)
+        const date = daily.dateOf(source)
+        if (!lines || !date) continue
+        // A day's properties (`project: [[…]]`) say nothing to read here; its text does.
+        const front = lines[0] === '---' ? lines.indexOf('---', 1) : -1
+        const seen = new Set<number>()
+        for (const link of app.metadata.get(source)?.links ?? []) {
+          if (link.line <= front || seen.has(link.line) || app.metadata.resolve(link.target, source) !== note) continue
+          seen.add(link.line)
+          const text = (lines[link.line] ?? '').replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[.\]\s+)?/, '').trim()
+          if (text) out.push({ path: source, line: link.line, text, day: date.format('YYYY-MM-DD'), label: date.format('D MMMM YYYY') })
+        }
+      }
+      journal = out.sort((a, b) => b.day.localeCompare(a.day) || a.line - b.line).slice(0, 60)
+    })
+    return () => {
+      stale = true
+    }
+  })
+  const inline = (node: HTMLElement, one: { text: string; path: string }) => {
+    const draw = (o: { text: string; path: string }) => node.replaceChildren(renderInline(app, o.text, o.path))
+    draw(one)
+    return { update: draw }
+  }
+
   /** A value as text, links by the name of what they lead to. */
   const plain = (value: string) => value.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, target: string, alias?: string) => alias ?? target.split('/').pop()!)
 </script>
@@ -119,6 +162,18 @@
           {#each group.notes as one (one)}<button type="button" class="obj-chip" onclick={(e) => open(one, e)}><span use:icon={lookOf(one)}></span>{name(one)}</button>{/each}
         </div>
       {/each}
+    {/if}
+
+    {#if journal.length}
+      <h4>В журнале <span>{journal.length}</span></h4>
+      <ul class="obj-journal">
+        {#each journal as entry (entry.path + ':' + entry.line)}
+          <li>
+            <button type="button" class="obj-journal-day" onclick={() => app.workspace.openFile(entry.path, { line: entry.line })}>{entry.label}</button>
+            <span class="obj-journal-text" use:inline={entry}></span>
+          </li>
+        {/each}
+      </ul>
     {/if}
 
     {#if !view.asType || view.back.length}

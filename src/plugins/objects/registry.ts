@@ -1,5 +1,5 @@
 import { notice, path, setProperties, type App } from '../../api'
-import { bestScore, fileName, fold, objectFields, objectNote, readType, starterTypes, typeCalled, typeNote, type TypeDef } from './model'
+import { bestScore, fileName, fold, LIFE_FIELDS, objectFields, objectNote, readType, starterTypes, typeCalled, typeNote, type TypeDef } from './model'
 
 export interface ObjectSettings {
   typesFolder: string
@@ -102,6 +102,18 @@ export class Registry {
   allObjects(): string[] {
     this.fresh()
     return [...this.objectType.keys()]
+  }
+
+  /** Objects that can have a place on the map (their type is connected to My Life) and have none yet, newest first. */
+  unplaced(): string[] {
+    const empty = (value: unknown) => value === null || value === undefined || value === '' || (Array.isArray(value) && !value.length)
+    return this.allObjects()
+      .filter((note) => {
+        if (!this.typeOf(note)?.myLife) return false
+        const frontmatter = this.app.metadata.get(note)?.frontmatter ?? {}
+        return LIFE_FIELDS.every((field) => empty(frontmatter[field]))
+      })
+      .sort((a, b) => (this.app.vault.get(b)?.mtime ?? 0) - (this.app.vault.get(a)?.mtime ?? 0))
   }
 
   /** The type called so, by name, alias or property. */

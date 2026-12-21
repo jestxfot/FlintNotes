@@ -190,6 +190,21 @@ export default class Objects extends Plugin {
     this.provide('objects', {
       typeOf: (note: string) => registry.typeOf(note),
       types: () => registry.types(),
+      // The inbox asks where a thought can go, what has no place yet, and to make a thought a note of its own.
+      targets: () => {
+        const order = (type: TypeDef) => (type.lifePart && LIFE_FIELDS.includes(type.lifePart) ? LIFE_FIELDS.indexOf(type.lifePart) : 9)
+        return [...registry.types()]
+          .filter((type) => type.path && type.lifePart !== 'habit')
+          .sort((a, b) => order(a) - order(b))
+          .flatMap((type) => registry.objects(type).map((note) => ({ note, type: type.name, icon: type.icon, color: type.color })))
+      },
+      unplaced: () => registry.unplaced(),
+      place: (note: string) => void this.place(note),
+      makeNote: (name: string, text: string) => this.makeNote(name, text),
+      look: (note: string) => {
+        const type = registry.typeOf(note)
+        return type ? { icon: type.icon, color: type.color } : undefined
+      },
       suggestValues: (key: string, source: string): string[] => {
         const type = registry.relationOf(key)
         if (!type || key === 'type') return key === 'type' ? registry.types().filter((t) => t.path).map((t) => `[[${app.metadata.linkText(t.path, source)}]]`) : []
@@ -345,6 +360,18 @@ export default class Objects extends Plugin {
     })
   }
 
+  /** A Note named `name` with `text` in it (when the name is only its start); resolves with its path. */
+  async makeNote(name: string, text: string): Promise<string> {
+    const type = this.registry.find('Note') ?? this.registry.find('Заметка') ?? this.registry.types()[0]
+    if (!type) throw new Error('Нет ни одного типа')
+    const note = await this.registry.createObject(type, name)
+    if (name !== text) {
+      const written = await this.app.vault.read(note)
+      await this.app.vault.write(note, `${written}${text}\n`)
+    }
+    return note
+  }
+
   /** A thought caught in a moment: a Note named by its first words, to be placed on the map later. */
   private capture(): void {
     const type = this.registry.find('Note') ?? this.registry.find('Заметка') ?? this.registry.types()[0]
@@ -358,11 +385,7 @@ export default class Objects extends Plugin {
         void (async () => {
           try {
             const name = fileName(text.length > 60 ? `${text.slice(0, 60).replace(/\s+\S*$/, '')}…` : text)
-            const note = await this.registry.createObject(type, name)
-            if (name !== text) {
-              const written = await this.app.vault.read(note)
-              await this.app.vault.write(note, `${written}${text}\n`)
-            }
+            await this.makeNote(name, text)
             this.app.notice(`Записано в «${type.name}»: ${name}`)
           } catch (err) {
             this.app.notice(`Не удалось записать: ${errorMessage(err)}`)

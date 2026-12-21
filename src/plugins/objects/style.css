@@ -104,3 +104,14 @@
 .obj-add:hover { background: var(--bg-hover); color: var(--text); }
 .obj-place { padding: 2px 8px; border: 1px solid var(--border); border-radius: var(--radius-m); font-size: 12px; color: var(--text-muted); }
 .obj-place:hover { background: var(--bg-hover); color: var(--text); }
+
+/* The journal of an object: lines of daily notes that link to it. */
+.obj-journal { margin: 0 0 8px; padding: 0; list-style: none; }
+.obj-journal li { padding: 5px 0; border-bottom: 1px solid var(--border); font-size: 13px; line-height: 1.4; }
+.obj-journal-day { display: block; color: var(--text-muted); font-size: 11px; }
+.obj-journal-day:hover { color: var(--accent); }
+.obj-journal-text { overflow-wrap: anywhere; }
+.obj-life-nav { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.obj-life-nav button { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border: 1px solid var(--border); border-radius: var(--radius-m); color: var(--text-muted); font-size: 13px; }
+.obj-life-nav button:hover { background: var(--bg-hover); color: var(--text); }
+.obj-life-nav svg { width: 15px; height: 15px; }

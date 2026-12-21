@@ -1,0 +1,31 @@
+/* Focus: one task, the whole page to itself. */
+.focus { display: flex; flex-direction: column; min-height: 100%; max-width: 720px; margin: 0 auto; padding: 18px 20px 48px; font-family: var(--font-ui); }
+.focus-nav { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.focus-nav button, .focus-buttons button {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid var(--border); border-radius: var(--radius-m); color: var(--text-muted); font-size: 13px;
+}
+.focus-nav button:hover, .focus-buttons button:hover { background: var(--bg-hover); color: var(--text); }
+.focus-nav svg, .focus-buttons svg, .focus-chip svg { width: 15px; height: 15px; }
+.focus-count { padding: 0 7px; border-radius: 999px; background: var(--bg-hover); color: var(--text-muted); font-size: 12px; }
+.focus-card { margin: 12vh 0 0; text-align: center; }
+.focus-why { margin: 0 0 14px; color: var(--text-muted); font-size: 13px; letter-spacing: .02em; }
+.focus-card[data-why=now] .focus-why { color: var(--accent); font-weight: 600; }
+.focus-card[data-why=overdue] .focus-why, .focus-card[data-why=missed] .focus-why { color: var(--color-orange, var(--text-muted)); }
+.focus-task { margin: 0; font-size: clamp(22px, 4vw, 34px); line-height: 1.3; font-weight: 600; overflow-wrap: anywhere; }
+.focus-context { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 16px; }
+.focus-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 999px; background: var(--bg-hover); color: var(--text); font-size: 13px; }
+.focus-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 28px; }
+.focus-buttons .focus-done { background: var(--accent); border-color: var(--accent); color: var(--text-on-accent, #fff); font-weight: 600; padding: 8px 20px; }
+.focus-buttons .focus-done:hover { background: var(--accent); color: var(--text-on-accent, #fff); filter: brightness(1.08); }
+.focus-since { margin-top: 18px; color: var(--text-faint, var(--text-muted)); font-size: 12px; }
+.focus-next { margin-top: auto; padding-top: 48px; }
+.focus-next h2 { margin: 0 0 6px; color: var(--text-muted); font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.focus-next ul { margin: 0; padding: 0; list-style: none; }
+.focus-next li button { display: flex; gap: 10px; width: 100%; padding: 7px 4px; border-bottom: 1px solid var(--border); text-align: left; color: var(--text-muted); font-size: 14px; }
+.focus-next li button:hover { color: var(--text); background: var(--bg-hover); }
+.focus-time { flex: none; font-variant-numeric: tabular-nums; }
+.focus-empty { margin: 16vh auto 0; color: var(--text-muted); text-align: center; }
+.focus-big { color: var(--text); font-size: 24px; font-weight: 600; }
+html.mobile .focus { padding: 12px 12px 32px; }
+html.mobile .focus-card { margin-top: 6vh; }
+html.mobile .focus-buttons button { padding: 10px 14px; }

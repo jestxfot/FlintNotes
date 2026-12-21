@@ -1,6 +1,6 @@
 <script lang="ts">
   import { path, watch, type App } from '../../api'
-  import { LIFE_FIELDS, LIFE_PARTS, type TypeDef } from './model'
+  import { LIFE_PARTS, type TypeDef } from './model'
   import type { Registry } from './registry'
 
   let { app, registry, place, create }: {
@@ -14,6 +14,16 @@
   // svelte-ignore state_referenced_locally (props of a view are set once)
   const indexed = watch(app.metadata, ['resolved'], () => ({}), { quiet: true })
 
+  // The other views of the day, when their plugins are on: the inbox, the focus, the day plan.
+  // svelte-ignore state_referenced_locally
+  const nav = watch(app.commands, ['change'], () =>
+    [
+      { id: 'inbox:open', title: 'Входящие', icon: 'inbox' },
+      { id: 'focus:open', title: 'Фокус', icon: 'crosshair' },
+      { id: 'core:panel-tab:day-planner', title: 'План дня', icon: 'calendar-clock' },
+    ].filter((one) => app.commands.get(one.id)),
+  )
+
   const TITLES: Record<string, string> = { 'key element': 'Ключевые элементы', project: 'Проекты', topic: 'Темы', habit: 'Привычки' }
   const name = (note: string) => path.stripExt(path.basename(note))
   const icon = (node: HTMLElement, look: { icon: string; color?: string }) => {
@@ -22,7 +32,6 @@
     return { update: draw }
   }
   const open = (note: string, event?: MouseEvent) => app.workspace.openFile(note, event && (event.ctrlKey || event.metaKey) ? { newTab: true } : {})
-  const isEmpty = (value: unknown) => value === null || value === undefined || value === '' || (Array.isArray(value) && !value.length)
 
   const map = $derived.by(() => {
     void indexed.current
@@ -38,15 +47,7 @@
       return { part, title: TITLES[part], type, items }
     })
     // Objects that may have a place on the map and have none yet: captured, but not placed.
-    const unplaced = registry
-      .allObjects()
-      .filter((note) => {
-        const type = registry.typeOf(note)
-        if (!type?.myLife) return false
-        const frontmatter = app.metadata.get(note)?.frontmatter ?? {}
-        return LIFE_FIELDS.every((field) => isEmpty(frontmatter[field]))
-      })
-      .sort((a, b) => (app.vault.get(b)?.mtime ?? 0) - (app.vault.get(a)?.mtime ?? 0))
+    const unplaced = registry.unplaced()
     return { parts, unplaced }
   })
 </script>
@@ -55,6 +56,11 @@
   <header class="obj-life-head">
     <h1>Моя жизнь</h1>
     <p>Карта вашей жизни: ключевые элементы, проекты, темы и привычки — все на одном уровне. Мысль, у которой есть место на карте, всегда найдётся.</p>
+    {#if nav.current.length}
+      <nav class="obj-life-nav" aria-label="Виды">
+        {#each nav.current as one (one.id)}<button type="button" onclick={() => app.commands.run(one.id)}><span use:icon={{ icon: one.icon }}></span>{one.title}</button>{/each}
+      </nav>
+    {/if}
   </header>
   <div class="obj-life-grid">
     {#each map.parts as part (part.part)}

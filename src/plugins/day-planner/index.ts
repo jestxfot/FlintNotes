@@ -632,6 +632,21 @@ export default class DayPlanner extends Plugin {
     this.register(app.metadata.on('changed', (file) => file === noteOf(moment()) && tellSoon()))
     this.onSettingChange(tell)
 
+    // Other plugins (the inbox) put a task without a time into a day's plan: it waits above the scale until it gets one.
+    this.provide('day-planner', {
+      add: async (text: string, day: Moment = moment()): Promise<string | null> => {
+        try {
+          const file = await dayNote(day.clone().startOf('day'))
+          if (!file) return null
+          await insertLine(file, `- [ ] ${text.replace(/\s+/g, ' ').trim()}`)
+          return file
+        } catch (err) {
+          app.notice(`План дня: ${errorMessage(err)}`)
+          return null
+        }
+      },
+    })
+
     this.addCommand({ id: 'add-block', name: 'Добавить блок в план на сегодня', icon: 'calendar-plus', scope: 'vault', callback: () => void addBlock(moment().startOf('day'), Math.ceil((moment().hour() * 60 + moment().minute()) / 10) * 10) })
     this.addCommand({ id: 'import', name: 'Взять настройки плана дня из Obsidian (Day Planner)', icon: 'import', callback: () => void this.importFromObsidian(true) })
     this.addInsertCommand('insert-block', 'Вставить блок плана дня', `- [ ] ${clock(9 * 60)} - ${clock(9 * 60 + 30)} |`, 'clock')

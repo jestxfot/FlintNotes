@@ -179,7 +179,18 @@ export default class Tasks extends Plugin {
         })
       })
     // Other plugins (the calendar) list the vault's tasks and open their window through this.
-    this.provide('tasks', { all: () => store.all(), toggle: (task: Task) => store.toggle(task), edit: editTask, on: (name: 'change', fn: () => void) => store.on(name, fn) })
+    this.provide('tasks', {
+      all: () => store.all(),
+      toggle: (task: Task) => store.toggle(task),
+      edit: editTask,
+      on: (name: 'change', fn: () => void) => store.on(name, fn),
+      // Changes some fields of a task in place (focus puts a task off to another day this way).
+      update: (task: Task, fields: Partial<TaskFields>) =>
+        store.edit(task, (raw) => {
+          const parsed = parseTaskLine(raw)
+          return parsed ? [formatTaskLine({ ...parsed, ...fields }, parsed.prefix)] : [raw]
+        }),
+    })
 
     // ---- the task manager: a tab of its own over every task of the vault
     this.registerView(
