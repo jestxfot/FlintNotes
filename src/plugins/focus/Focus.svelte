@@ -2,7 +2,7 @@
   import { onMount } from 'svelte'
   import { moment, path, renderInline, type App } from '../../api'
   import type Focus from './index'
-  import type { Leave } from './index'
+  import { timeLeft, type Leave } from './index'
   import { clock, type Candidate } from './model'
 
   let { app, focus }: { app: App; focus: Focus } = $props()
@@ -29,7 +29,25 @@
       offInbox ??= inbox()?.on('change', bump)
       bump()
     }, 20_000)
+    // The seconds: drawn once a second, on the second, and only while this tab is on screen. In the tray, behind
+    // another tab or in a hidden window nothing is drawn (the timer keeps its time by the clock, not by ticks).
+    let second: ReturnType<typeof setTimeout> | undefined
+    const shown = () => document.visibilityState === 'visible' && !!root?.isConnected && (root.checkVisibility?.() ?? root.offsetParent !== null)
+    const step = () => {
+      clearTimeout(second)
+      if (!shown()) return
+      now = Date.now()
+      second = setTimeout(step, 1000 - (now % 1000) + 5)
+    }
+    step()
+    const wake = () => step()
+    document.addEventListener('visibilitychange', wake)
+    const seen = new IntersectionObserver(wake)
+    if (root) seen.observe(root)
     return () => {
+      clearTimeout(second)
+      document.removeEventListener('visibilitychange', wake)
+      seen.disconnect()
       focus.viewers--
       clearInterval(timer)
       offTasks?.()
@@ -54,39 +72,53 @@
     return !!app.commands.get(id)
   }
 
-  // How long the task has been in front.
-  let since = $state(Date.now())
+  let root = $state<HTMLElement>()
+  /** The time of the last drawn second. */
+  let now = $state(Date.now())
   let shownKey = ''
   $effect(() => {
     const key = view.current?.key ?? ''
     if (key !== shownKey) {
       shownKey = key
-      since = Date.now()
       leaving = null
     }
   })
-  const minutesIn = $derived.by(() => {
+  const timer = $derived.by(() => {
     void tick
-    return Math.max(0, Math.floor((Date.now() - since) / 60_000))
+    return focus.timer()
   })
+  /** `1:05:09`, `25:00`. */
+  const watch = (ms: number) => {
+    const s = Math.floor(Math.abs(ms) / 1000)
+    const h = Math.floor(s / 3600)
+    const mm = String(Math.floor((s % 3600) / 60)).padStart(h ? 2 : 1, '0')
+    return `${h ? `${h}:` : ''}${mm}:${String(s % 60).padStart(2, '0')}`
+  }
 
   let all = $state(false)
   const shownRest = $derived(all ? view.rest.slice(0, 60) : view.rest.slice(0, 6))
 
   const date = (day?: string) => (day ? moment(day, 'YYYY-MM-DD').format('D MMMM') : '')
-  const span = (minutes: number) => (minutes >= 60 ? `${Math.floor(minutes / 60)} ч ${String(minutes % 60).padStart(2, '0')}` : `${minutes}`)
 
-  /** The ring of a block of the plan: how much of it has passed, and what to write inside. */
-  function ring(one: Candidate, now: number): { progress: number; big: string; unit: string; under: string } | null {
+  /**
+   * The ring: a running timer, else the block of the plan that runs now (how much of it has passed) or comes next,
+   * else the stopwatch of the focus. A dot goes round it once a minute, like a second hand.
+   */
+  function ring(one: Candidate, at: number): { progress: number; big: string; under: string; kind: 'timer' | 'over' | 'paused' | 'now' | 'next' | 'watch' } {
+    const t = timer && timer.key === one.key ? timer : null
+    if (t) {
+      const left = timeLeft(t, at)
+      if (left <= 0) return { progress: 1, big: `+${watch(-left)}`, under: `таймер ${t.minutes} мин вышел`, kind: 'over' }
+      return { progress: 1 - left / (t.minutes * 60_000), big: watch(left), under: t.paused ? 'таймер на паузе' : `таймер · ${t.minutes} мин`, kind: t.paused ? 'paused' : 'timer' }
+    }
+    const midnight = moment(at).startOf('day').valueOf()
+    const ms = (minutes: number) => midnight + minutes * 60_000
     if (one.why === 'now') {
-      const left = one.end! - now
-      return { progress: Math.min(1, Math.max(0, (now - one.start!) / (one.end! - one.start!))), big: span(left), unit: left >= 60 ? '' : 'мин', under: `осталось · до ${clock(one.end!)}` }
+      const span = ms(one.end!) - ms(one.start!)
+      return { progress: Math.min(1, Math.max(0, (at - ms(one.start!)) / span)), big: watch(Math.max(0, ms(one.end!) - at)), under: `осталось · до ${clock(one.end!)}`, kind: 'now' }
     }
-    if (one.why === 'next') {
-      const wait = one.start! - now
-      return { progress: 0, big: span(wait), unit: wait >= 60 ? '' : 'мин', under: `до начала · в ${clock(one.start!)}` }
-    }
-    return null
+    if (one.why === 'next') return { progress: 0, big: watch(Math.max(0, ms(one.start!) - at)), under: `до начала · в ${clock(one.start!)}`, kind: 'next' }
+    return { progress: 0, big: watch(at - focus.since(one.key)), under: 'в фокусе', kind: 'watch' }
   }
   /** What the task is, when it has no ring: a line above it. */
   function badge(one: Candidate): { text: string; tone: string } {
@@ -126,12 +158,16 @@
     return { update: draw }
   }
   const run = (id: string) => app.commands.run(id)
+  const timerMinutes = $derived.by(() => {
+    void tick
+    return focus.getSetting<number>('timerMinutes') ?? 25
+  })
   const R = 52
   const C = 2 * Math.PI * R
   const share = $derived(view.day.done + view.day.left ? view.day.done / (view.day.done + view.day.left) : 0)
 </script>
 
-<div class="focus">
+<div class="focus" bind:this={root}>
   <header class="focus-top">
     {#if view.hasTasks}
       <div class="focus-day" title="Сделано сегодня и что ещё на сегодня">
@@ -160,18 +196,28 @@
     </div>
   {:else}
     {@const one = view.current}
-    {@const r = ring(one, view.now)}
+    {@const r = ring(one, now)}
+    {@const t = timer && timer.key === one.key ? timer : null}
     {#key one.key}
       <section class="focus-card" data-why={one.why} data-leaving={leaving}>
-        {#if r}
-          <div class="focus-ring" class:waiting={one.why === 'next'}>
-            <svg viewBox="0 0 120 120" aria-hidden="true">
-              <circle class="track" cx="60" cy="60" r={R} />
-              <circle class="bar" cx="60" cy="60" r={R} stroke-dasharray={C} style:stroke-dashoffset={C * (1 - r.progress)} style:--full={C} />
-            </svg>
-            <div class="focus-ring-text"><b>{r.big}</b>{#if r.unit}<small>{r.unit}</small>{/if}</div>
-          </div>
-          <p class="focus-why">{one.why === 'now' ? 'Сейчас по плану' : 'Дальше по плану'} · {r.under}</p>
+        <div class="focus-ring" data-kind={r.kind}>
+          <svg viewBox="0 0 120 120" aria-hidden="true">
+            <circle class="track" cx="60" cy="60" r={R} />
+            <circle class="bar" cx="60" cy="60" r={R} stroke-dasharray={C} style:stroke-dashoffset={C * (1 - r.progress)} style:--full={C} />
+            <g class="hand" style:transform={`rotate(${(Math.floor(now / 1000) % 86_400) * 6}deg)`}><circle cx="112" cy="60" r="4.5" /></g>
+          </svg>
+          <div class="focus-ring-text"><b>{r.big}</b><small>{r.under}</small></div>
+        </div>
+        <div class="focus-timer">
+          {#if t}
+            <button type="button" onclick={() => run('focus:timer-pause')} title={t.paused ? 'Продолжить таймер' : 'Пауза'}><span use:icon={{ icon: t.paused ? 'play' : 'pause' }}></span>{t.paused ? 'Продолжить' : 'Пауза'}</button>
+            <button type="button" onclick={() => run('focus:timer')} title="Остановить таймер"><span use:icon={{ icon: 'square' }}></span>Стоп</button>
+          {:else}
+            <button type="button" onclick={() => run('focus:timer')} title="Таймер фокуса на эту задачу"><span use:icon={{ icon: 'timer' }}></span>Таймер {timerMinutes} мин</button>
+          {/if}
+        </div>
+        {#if one.why === 'now' || one.why === 'next'}
+          <p class="focus-why">{one.why === 'now' ? 'Сейчас по плану' : 'Дальше по плану'} · {clock(one.start!)}–{clock(one.end!)}</p>
         {:else}
           {@const b = badge(one)}
           <p class="focus-why focus-pill" data-tone={b.tone}>{b.text}</p>
@@ -190,7 +236,6 @@
           <button type="button" onclick={() => run('focus:later')}><span use:icon={{ icon: 'calendar-arrow-up' }}></span>Завтра</button>
           <button type="button" onclick={() => run('focus:show')}><span use:icon={{ icon: 'file-text' }}></span>В заметке</button>
         </div>
-        <p class="focus-since" class:shown={minutesIn > 0}>В фокусе {span(minutesIn)} {minutesIn >= 60 ? '' : 'мин'}</p>
         {#if leaving === 'done'}
           <svg class="focus-burst" viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="52" /><path d="M38 62l15 15 30-32" /></svg>
         {/if}

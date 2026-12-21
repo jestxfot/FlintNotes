@@ -38,12 +38,28 @@
 .focus-ring { position: relative; width: 168px; height: 168px; margin-bottom: 12px; }
 .focus-ring svg { width: 100%; height: 100%; transform: rotate(-90deg); fill: none; stroke-width: 7; }
 .focus-ring .track { stroke: var(--bg-hover); }
-.focus-ring .bar { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset 1s var(--ease); animation: focus-ring-in 1.1s var(--ease) both; filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 45%, transparent)); }
+.focus-ring .bar { stroke: var(--accent); stroke-linecap: round; animation: focus-ring-in 1.1s var(--ease) both; filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 45%, transparent)); }
 @keyframes focus-ring-in { from { stroke-dashoffset: var(--full); } }
 .focus-ring.waiting .track { stroke-dasharray: 3 7; stroke-linecap: round; }
-.focus-ring-text { position: absolute; inset: 0; display: flex; align-items: baseline; justify-content: center; gap: 4px; padding-top: 58px; }
-.focus-ring-text b { font-size: 40px; font-weight: 650; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
-.focus-ring-text small { color: var(--text-muted); font-size: 14px; }
+.focus-ring-text { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; }
+.focus-ring-text b { font-size: 36px; font-weight: 650; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.focus-ring-text small { max-width: 120px; color: var(--text-muted); font-size: 11.5px; line-height: 1.2; }
+/* The second hand: a dot that goes round once a minute. Its angle grows through the day (seconds since midnight × 6),
+   so it never runs back at the full minute, and stays small enough for the browser to turn it exactly. */
+.focus-ring .hand { transform-origin: 60px 60px; transition: transform 1s linear; }
+.focus-ring .hand circle { fill: var(--accent); stroke: var(--bg); stroke-width: 2; filter: drop-shadow(0 0 4px color-mix(in srgb, var(--accent) 70%, transparent)); }
+.focus-ring .bar { transition: stroke-dashoffset 1s linear; }
+.focus-ring[data-kind=watch] .bar, .focus-ring[data-kind=next] .bar { opacity: 0; }
+.focus-ring[data-kind=over] .bar, .focus-ring[data-kind=over] .hand circle { stroke: var(--color-orange, orange); fill: var(--color-orange, orange); }
+.focus-ring[data-kind=over] b { color: var(--color-orange, orange); }
+.focus-ring[data-kind=paused] .bar { opacity: .45; }
+.focus-ring[data-kind=paused] .hand { opacity: .35; }
+.focus-ring[data-kind=paused] b { color: var(--text-muted); }
+.focus-timer { display: flex; gap: 6px; margin: -2px 0 14px; }
+.focus-timer button { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 999px; color: var(--text-muted); font-size: 12px; transition: background .15s, color .15s, transform .15s var(--ease); }
+.focus-timer button:hover { background: var(--bg-hover); color: var(--text); }
+.focus-timer button:active { transform: scale(.96); }
+.focus-timer svg { width: 13px; height: 13px; }
 
 .focus-why { margin: 0 0 14px; color: var(--text-muted); font-size: 13px; letter-spacing: .02em; }
 .focus-card[data-why=now] .focus-why { color: var(--accent); font-weight: 600; }
@@ -92,8 +108,7 @@
 html.mobile .focus { padding: 12px 12px 32px; }
 html.mobile .focus-card { margin-top: 3vh; }
 html.mobile .focus-ring { width: 136px; height: 136px; }
-html.mobile .focus-ring-text { padding-top: 46px; }
-html.mobile .focus-ring-text b { font-size: 32px; }
+html.mobile .focus-ring-text b { font-size: 28px; }
 html.mobile .focus-buttons button { padding: 10px 14px; }
 html.mobile .focus-nav { margin-left: 0; }
 

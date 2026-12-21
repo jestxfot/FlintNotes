@@ -24,17 +24,85 @@ interface DailyNotes {
  */
 export type Leave = 'done' | 'skip' | 'later'
 
+/**
+ * A focus timer (a pomodoro) for the task in front: how long it runs, when it was started, how much ran before a
+ * pause. Kept in the plugin's settings of the vault, so the window and the phone show the same one.
+ */
+export interface Timer {
+  key: string
+  text: string
+  minutes: number
+  /** When it was started or last resumed, ms. */
+  start: number
+  /** Time it ran before the last pause, ms. */
+  spent: number
+  paused: boolean
+}
+
+/** Milliseconds left on a timer at `now` (below zero once it is over). */
+export const timeLeft = (timer: Timer, now: number) => timer.minutes * 60_000 - timer.spent - (timer.paused ? 0 : now - timer.start)
+
 export default class Focus extends Plugin {
   /** Tells the view to draw again (the chosen task changed), and that the task in front is about to leave (to animate it). */
   events = new Events<{ change: []; leave: [kind: Leave] }>()
   /** How many focus tabs are open: with none, nothing waits for an animation. */
   viewers = 0
+  /** When each task came in front (this session): the stopwatch of the focus. */
+  private fronts = new Map<string, number>()
+  private alarm: ReturnType<typeof setTimeout> | undefined
+
+  /** Since when the task has been in front. */
+  since(key: string): number {
+    let at = this.fronts.get(key)
+    if (at === undefined) this.fronts.set(key, (at = Date.now()))
+    return at
+  }
+
+  timer(): Timer | null {
+    const timer = this.getSetting<Timer | null>('timer')
+    return timer && typeof timer.start === 'number' ? timer : null
+  }
+
+  private setTimer(timer: Timer | null): void {
+    this.setSetting('timer', timer)
+    this.arm()
+    this.events.trigger('change')
+  }
+
+  /** Starts a timer for the task in front, or stops the one that runs. */
+  toggleTimer(minutes = this.getSetting<number>('timerMinutes') ?? 25): void {
+    if (this.timer()) return this.setTimer(null)
+    const current = this.need()
+    if (!current) return
+    this.setTimer({ key: current.key, text: current.text, minutes, start: Date.now(), spent: 0, paused: false })
+  }
+
+  pauseTimer(): void {
+    const timer = this.timer()
+    if (!timer) return this.app.notice('Таймер не запущен')
+    const now = Date.now()
+    this.setTimer(timer.paused ? { ...timer, paused: false, start: now } : { ...timer, paused: true, spent: timer.spent + now - timer.start })
+  }
+
+  /** Says when the timer runs out, even with the window in the tray: one timeout, set again when the timer changes. */
+  private arm(): void {
+    clearTimeout(this.alarm)
+    const timer = this.timer()
+    if (!timer || timer.paused) return
+    const left = timeLeft(timer, Date.now())
+    if (left <= 0) return
+    this.alarm = setTimeout(() => {
+      this.app.notice(`Время вышло: ${timer.text.replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1')}`)
+      this.events.trigger('change')
+    }, left + 50)
+  }
 
   tasks = () => this.app.services.get<TasksService>('tasks')
 
   onload() {
     const { app } = this
     this.addSettings([
+      { key: 'timerMinutes', name: 'Таймер фокуса, минут', desc: 'На сколько ставится таймер кнопкой «Таймер» (помидор — 25 минут)', type: 'number', default: 25, min: 1, max: 240 },
       { key: 'duration', name: 'Длительность блока без конца, минут', desc: 'Сколько длится задача плана, у которой указано только начало («10:00 …»)', type: 'number', default: 30, min: 5, max: 480, step: 5 },
     ])
     this.registerView(
@@ -45,7 +113,11 @@ export default class Focus extends Plugin {
       },
       [],
     )
-    this.onSettingChange(() => this.events.trigger('change'))
+    // The timer may be started or paused on another device: it is armed again from what the settings say.
+    this.onSettingChange(() => {
+      this.arm()
+      this.events.trigger('change')
+    })
     // Other plugins (and buttons) can ask what is in front and what comes after.
     this.provide('focus', { list: () => this.list(), current: () => this.current(), on: (name: 'change', fn: () => void) => this.events.on(name, fn) })
 
@@ -54,6 +126,10 @@ export default class Focus extends Plugin {
     this.addCommand({ id: 'skip', name: 'Фокус: следующая задача', icon: 'skip-forward', callback: () => void this.skip() })
     this.addCommand({ id: 'later', name: 'Фокус: отложить текущую задачу на завтра', icon: 'calendar-arrow-up', callback: () => void this.later() })
     this.addCommand({ id: 'pick', name: 'Фокус: выбрать задачу…', icon: 'list-checks', callback: () => this.pick() })
+    this.addCommand({ id: 'timer', name: 'Фокус: запустить или остановить таймер', icon: 'timer', callback: () => this.toggleTimer() })
+    this.addCommand({ id: 'timer-pause', name: 'Фокус: пауза или продолжение таймера', icon: 'pause', callback: () => this.pauseTimer() })
+    this.arm()
+    this.register(() => clearTimeout(this.alarm))
     this.addCommand({ id: 'show', name: 'Фокус: открыть текущую задачу в заметке', icon: 'file-text', callback: () => this.show() })
   }
 
@@ -107,6 +183,7 @@ export default class Focus extends Plugin {
     await this.leave('done')
     try {
       await this.tasks()!.toggle(current.task)
+      if (this.timer()?.key === current.key) this.setTimer(null)
       this.choose(after?.key ?? '')
     } catch (err) {
       this.events.trigger('change')
