@@ -29,3 +29,29 @@
 /* On a phone the buttons are fingers' size and the list fills the screen. */
 html.mobile .inbox { padding: 14px 12px 40px; }
 html.mobile .inbox-actions button { padding: 8px 12px; }
+
+/* Motion: buttons answer the pointer, the field glows when a thought is written, an empty inbox draws its tick. */
+.inbox { --ease: cubic-bezier(.2, .8, .2, 1); }
+.inbox-nav button, .inbox-actions button, .inbox-capture button { transition: background .15s, color .15s, border-color .15s, transform .15s var(--ease); }
+.inbox-nav button:hover, .inbox-actions button:hover { transform: translateY(-1px); }
+.inbox-nav button:active, .inbox-actions button:active, .inbox-capture button:active { transform: scale(.97); }
+.inbox-capture input { transition: box-shadow .3s, border-color .3s; }
+.inbox-capture.saved input { animation: inbox-saved .9s var(--ease); }
+.inbox-capture.saved-again input { animation: inbox-saved-again .9s var(--ease); }
+@keyframes inbox-saved { 30% { border-color: var(--accent); box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 22%, transparent); } }
+@keyframes inbox-saved-again { 30% { border-color: var(--accent); box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 22%, transparent); } }
+.inbox-item { transition: background .15s; border-radius: var(--radius-m); }
+/* On a computer the sorting buttons step back until the pointer is on their thought. */
+html:not(.mobile) .inbox-item .inbox-actions { opacity: .6; transition: opacity .2s; }
+html:not(.mobile) .inbox-item:hover .inbox-actions, html:not(.mobile) .inbox-item:focus-within .inbox-actions { opacity: 1; }
+.inbox-actions button:first-child:hover { border-color: var(--accent); color: var(--accent); }
+.inbox-done { display: flex; justify-content: center; margin-top: 36px; }
+.inbox-check { width: 72px; height: 72px; fill: none; stroke: var(--accent); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; }
+.inbox-check circle { stroke-dasharray: 327; stroke-dashoffset: 327; animation: inbox-draw .6s .2s var(--ease) forwards; }
+.inbox-check path { stroke-dasharray: 70; stroke-dashoffset: 70; animation: inbox-draw .35s .65s var(--ease) forwards; }
+@keyframes inbox-draw { to { stroke-dashoffset: 0; } }
+.inbox-done + .inbox-empty { margin-top: 12px; }
+@media (prefers-reduced-motion: reduce) {
+  .inbox *, .inbox *::before { animation: none !important; transition: none !important; }
+  .inbox-check circle, .inbox-check path { stroke-dashoffset: 0; }
+}

@@ -30,6 +30,7 @@ export const vault = {
 
 export async function run(t) {
   const { page, ok, wait, read, exists } = t
+  const shot = async (name) => process.env.FLINT_SHOTS && (await page.screenshot({ path: `${process.env.FLINT_SHOTS}/77-${name}.png` }))
   const today = `${TODAY}.md`
   const yesterday = `${YESTERDAY}.md`
   await page.waitForFunction(() => app.services.get('inbox')?.items().length === 3, null, { timeout: 15000 }).catch(() => {})
@@ -47,6 +48,8 @@ export async function run(t) {
   await page.evaluate(() => app.commands.run('inbox:open'))
   await page.waitForSelector('.inbox', { timeout: 5000 }).catch(() => {})
   await page.waitForFunction(() => document.querySelectorAll('.inbox-item').length >= 4, null, { timeout: 5000 }).catch(() => {})
+  await wait(400)
+  await shot('inbox')
   const inbox = await page.locator('.inbox').innerText()
   ok('the inbox lists them by day', /сегодня[\s\S]*Купить батарейки[\s\S]*вчера[\s\S]*Позвонить в банк/i.test(inbox), inbox)
   const item = (text) => page.locator('.inbox-item', { hasText: text })
@@ -85,9 +88,13 @@ export async function run(t) {
   await page.waitForSelector('.focus-card', { timeout: 5000 }).catch(() => {})
   await wait(300)
   const card = () => page.locator('.focus-card').innerText().catch(() => '')
+  await wait(1200)
+  await shot('focus')
   const first = await card()
   ok('focus shows the plan’s block that runs now', first.includes('Написать план запуска') && first.includes('Сейчас по плану'), first)
-  ok('…with the project it belongs to', (await page.locator('.focus-chip', { hasText: 'Запуск' }).count()) === 1)
+  ok('…with the project it belongs to, told by its type', (await page.locator('.focus-chip', { hasText: 'Запуск' }).innerText().catch(() => '')).includes('Проект'))
+  ok('…and a ring of the time left', (await page.locator('.focus-ring').count()) === 1 && (await page.locator('.focus-ring-text').innerText()).includes('мин'))
+  ok('…and how the day goes', (await page.locator('.focus-day').innerText()).includes('из'))
   ok('…and what comes after', (await page.locator('.focus-next').innerText()).includes('Разобрать почту'))
   const whys = await page.evaluate(() => app.services.get('focus')?.list().map((c) => c.why) ?? null)
   if (whys) ok('an overdue task of another note is among today’s', whys.includes('overdue'), JSON.stringify(whys))
@@ -99,7 +106,7 @@ export async function run(t) {
   ok('…and the next of the plan comes in front', (await card()).includes('Разобрать почту'), await card())
 
   await page.locator('.focus-buttons button', { hasText: 'Другая' }).click()
-  await wait(300)
+  await wait(900)
   ok('«Другая» puts the next one in front', (await card()).includes('Купить батарейки'), await card())
 
   await page.locator('.focus-buttons button', { hasText: 'Завтра' }).click()

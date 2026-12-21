@@ -203,7 +203,7 @@ export default class Objects extends Plugin {
       makeNote: (name: string, text: string) => this.makeNote(name, text),
       look: (note: string) => {
         const type = registry.typeOf(note)
-        return type ? { icon: type.icon, color: type.color } : undefined
+        return type ? { icon: type.icon, color: type.color, name: type.name } : undefined
       },
       suggestValues: (key: string, source: string): string[] => {
         const type = registry.relationOf(key)

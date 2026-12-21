@@ -1,31 +1,103 @@
-/* Focus: one task, the whole page to itself. */
-.focus { display: flex; flex-direction: column; min-height: 100%; max-width: 720px; margin: 0 auto; padding: 18px 20px 48px; font-family: var(--font-ui); }
-.focus-nav { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+/* Focus: one task, the whole page to itself. Every animation plays once (a task comes in, a task leaves): nothing
+   loops, so an open focus tab costs nothing while it waits. */
+.focus { --ease: cubic-bezier(.2, .8, .2, 1); display: flex; flex-direction: column; min-height: 100%; max-width: 680px; margin: 0 auto; padding: 16px 20px 48px; font-family: var(--font-ui); }
+
+.focus-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+.focus-day { display: flex; flex-direction: column; gap: 6px; min-width: 160px; color: var(--text-muted); font-size: 12px; }
+.focus-day b { color: var(--text); }
+.focus-day-bar { height: 4px; border-radius: 2px; background: var(--bg-hover); overflow: hidden; }
+.focus-day-bar > div { height: 100%; border-radius: 2px; background: var(--accent); transition: width .7s var(--ease); }
+.focus-nav { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
 .focus-nav button, .focus-buttons button {
   display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid var(--border); border-radius: var(--radius-m); color: var(--text-muted); font-size: 13px;
+  transition: background .15s, color .15s, border-color .15s, transform .15s var(--ease), box-shadow .2s;
 }
-.focus-nav button:hover, .focus-buttons button:hover { background: var(--bg-hover); color: var(--text); }
+.focus-nav button:hover, .focus-buttons button:hover { background: var(--bg-hover); color: var(--text); transform: translateY(-1px); }
+.focus-nav button:active, .focus-buttons button:active { transform: scale(.97); }
 .focus-nav svg, .focus-buttons svg, .focus-chip svg { width: 15px; height: 15px; }
 .focus-count { padding: 0 7px; border-radius: 999px; background: var(--bg-hover); color: var(--text-muted); font-size: 12px; }
-.focus-card { margin: 12vh 0 0; text-align: center; }
+
+/* The card of the task in front. */
+.focus-card { position: relative; display: flex; flex-direction: column; align-items: center; margin: 7vh 0 0; text-align: center; animation: focus-in .5s var(--ease) both; }
+@keyframes focus-in { from { opacity: 0; transform: translateY(16px) scale(.985); filter: blur(3px); } }
+.focus-card > * { transition: opacity .35s var(--ease), transform .4s var(--ease), filter .35s; }
+.focus-card[data-leaving=done] > :not(.focus-burst) { opacity: .12; transform: scale(.96); filter: blur(1px); }
+.focus-card[data-leaving=skip] { animation: focus-skip .42s var(--ease) both; }
+.focus-card[data-leaving=later] { animation: focus-later .42s var(--ease) both; }
+@keyframes focus-skip { to { opacity: 0; transform: translateX(-48px); } }
+@keyframes focus-later { to { opacity: 0; transform: translateY(36px) scale(.97); } }
+
+/* «Готово»: a tick drawn over the card as it goes. */
+.focus-burst { position: absolute; top: 50%; left: 50%; width: 120px; height: 120px; margin: -60px 0 0 -60px; pointer-events: none; fill: none; stroke: var(--accent); stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; animation: focus-pop .42s var(--ease) both; }
+.focus-burst circle { stroke-dasharray: 327; stroke-dashoffset: 327; animation: focus-draw .35s var(--ease) forwards; }
+.focus-burst path { stroke-dasharray: 70; stroke-dashoffset: 70; animation: focus-draw .25s .15s var(--ease) forwards; }
+@keyframes focus-pop { from { transform: scale(.6); opacity: 0; } 60% { transform: scale(1.06); opacity: 1; } }
+@keyframes focus-draw { to { stroke-dashoffset: 0; } }
+
+/* How much of a block of the plan has passed. */
+.focus-ring { position: relative; width: 168px; height: 168px; margin-bottom: 12px; }
+.focus-ring svg { width: 100%; height: 100%; transform: rotate(-90deg); fill: none; stroke-width: 7; }
+.focus-ring .track { stroke: var(--bg-hover); }
+.focus-ring .bar { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset 1s var(--ease); animation: focus-ring-in 1.1s var(--ease) both; filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 45%, transparent)); }
+@keyframes focus-ring-in { from { stroke-dashoffset: var(--full); } }
+.focus-ring.waiting .track { stroke-dasharray: 3 7; stroke-linecap: round; }
+.focus-ring-text { position: absolute; inset: 0; display: flex; align-items: baseline; justify-content: center; gap: 4px; padding-top: 58px; }
+.focus-ring-text b { font-size: 40px; font-weight: 650; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.focus-ring-text small { color: var(--text-muted); font-size: 14px; }
+
 .focus-why { margin: 0 0 14px; color: var(--text-muted); font-size: 13px; letter-spacing: .02em; }
 .focus-card[data-why=now] .focus-why { color: var(--accent); font-weight: 600; }
-.focus-card[data-why=overdue] .focus-why, .focus-card[data-why=missed] .focus-why { color: var(--color-orange, var(--text-muted)); }
-.focus-task { margin: 0; font-size: clamp(22px, 4vw, 34px); line-height: 1.3; font-weight: 600; overflow-wrap: anywhere; }
-.focus-context { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 16px; }
-.focus-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 999px; background: var(--bg-hover); color: var(--text); font-size: 13px; }
-.focus-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 28px; }
-.focus-buttons .focus-done { background: var(--accent); border-color: var(--accent); color: var(--text-on-accent, #fff); font-weight: 600; padding: 8px 20px; }
-.focus-buttons .focus-done:hover { background: var(--accent); color: var(--text-on-accent, #fff); filter: brightness(1.08); }
-.focus-since { margin-top: 18px; color: var(--text-faint, var(--text-muted)); font-size: 12px; }
-.focus-next { margin-top: auto; padding-top: 48px; }
-.focus-next h2 { margin: 0 0 6px; color: var(--text-muted); font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
-.focus-next ul { margin: 0; padding: 0; list-style: none; }
-.focus-next li button { display: flex; gap: 10px; width: 100%; padding: 7px 4px; border-bottom: 1px solid var(--border); text-align: left; color: var(--text-muted); font-size: 14px; }
-.focus-next li button:hover { color: var(--text); background: var(--bg-hover); }
-.focus-time { flex: none; font-variant-numeric: tabular-nums; }
-.focus-empty { margin: 16vh auto 0; color: var(--text-muted); text-align: center; }
-.focus-big { color: var(--text); font-size: 24px; font-weight: 600; }
+.focus-pill { padding: 4px 12px; border-radius: 999px; background: var(--bg-hover); }
+.focus-pill[data-tone=warn] { background: color-mix(in srgb, var(--color-orange, orange) 16%, transparent); color: var(--color-orange, orange); font-weight: 600; }
+.focus-task { margin: 0; max-width: 100%; font-size: clamp(24px, 4vw, 36px); line-height: 1.25; font-weight: 650; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.focus-context { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 14px; }
+.focus-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px 4px 10px; border-radius: 999px; background: var(--bg-hover); color: var(--text); font-size: 13px; transition: transform .15s var(--ease), background .15s; }
+.focus-chip:hover { transform: translateY(-1px); background: color-mix(in srgb, var(--accent) 14%, var(--bg-hover)); }
+.focus-chip-kind { color: var(--text-muted); }
+.focus-chip-kind::after { content: ' ·'; }
+.focus-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 26px; }
+.focus-buttons .focus-done { background: var(--accent); border-color: var(--accent); color: var(--text-on-accent, #fff); font-weight: 600; padding: 9px 22px; font-size: 14px; box-shadow: 0 4px 18px -6px color-mix(in srgb, var(--accent) 70%, transparent); }
+.focus-buttons .focus-done:hover { background: var(--accent); color: var(--text-on-accent, #fff); filter: brightness(1.08); box-shadow: 0 8px 24px -6px color-mix(in srgb, var(--accent) 80%, transparent); }
+.focus-since { margin-top: 16px; color: var(--text-faint, var(--text-muted)); font-size: 12px; opacity: 0; transition: opacity .6s; }
+.focus-since.shown { opacity: 1; }
+
+/* What comes after: a line of the day. */
+.focus-next { margin-top: 44px; }
+.focus-next h2 { margin: 0 0 8px; color: var(--text-muted); font-size: 12px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; }
+.focus-line { position: relative; margin: 0; padding: 0; list-style: none; }
+.focus-line::before { content: ''; position: absolute; top: 14px; bottom: 14px; left: 73px; width: 2px; border-radius: 1px; background: var(--bg-hover); }
+.focus-line li { animation: focus-row .4s var(--ease) both; animation-delay: calc(var(--i) * 40ms); }
+@keyframes focus-row { from { opacity: 0; transform: translateY(6px); } }
+.focus-line button { position: relative; display: grid; grid-template-columns: 52px 12px 1fr 16px; align-items: center; gap: 10px; width: 100%; padding: 8px 6px; border-radius: var(--radius-m); text-align: left; color: var(--text-muted); font-size: 14px; transition: background .15s, color .15s; }
+.focus-line button:hover { background: var(--bg-hover); color: var(--text); }
+.focus-time { color: var(--text-faint, var(--text-muted)); font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
+.focus-dot { position: relative; z-index: 1; width: 10px; height: 10px; border: 2px solid var(--text-faint, var(--text-muted)); border-radius: 50%; background: var(--bg); transition: transform .2s var(--ease); }
+.focus-line li[data-why=next] .focus-dot { border-color: var(--accent); }
+.focus-line li[data-why=overdue] .focus-dot, .focus-line li[data-why=missed] .focus-dot { border-color: var(--color-orange, orange); }
+.focus-line button:hover .focus-dot { transform: scale(1.3); background: var(--accent); border-color: var(--accent); }
+.focus-line-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.focus-go { opacity: 0; transform: translateX(-6px); color: var(--accent); transition: opacity .15s, transform .2s var(--ease); }
+.focus-go svg { width: 15px; height: 15px; }
+.focus-line button:hover .focus-go { opacity: 1; transform: none; }
+.focus-more { margin: 6px 0 0 76px; padding: 4px 10px; border-radius: var(--radius-m); color: var(--accent); font-size: 13px; }
+.focus-more:hover { background: var(--bg-hover); }
+
+/* Nothing left for today. */
+.focus-empty { margin: 14vh auto 0; color: var(--text-muted); text-align: center; animation: focus-in .5s var(--ease) both; }
+.focus-big { color: var(--text); font-size: 26px; font-weight: 650; }
+.focus-check-big { width: 96px; height: 96px; fill: none; stroke: var(--accent); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; }
+.focus-check-big circle { stroke-dasharray: 327; stroke-dashoffset: 327; animation: focus-draw .7s .1s var(--ease) forwards; }
+.focus-check-big path { stroke-dasharray: 70; stroke-dashoffset: 70; animation: focus-draw .4s .6s var(--ease) forwards; }
+
 html.mobile .focus { padding: 12px 12px 32px; }
-html.mobile .focus-card { margin-top: 6vh; }
+html.mobile .focus-card { margin-top: 3vh; }
+html.mobile .focus-ring { width: 136px; height: 136px; }
+html.mobile .focus-ring-text { padding-top: 46px; }
+html.mobile .focus-ring-text b { font-size: 32px; }
 html.mobile .focus-buttons button { padding: 10px 14px; }
+html.mobile .focus-nav { margin-left: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .focus *, .focus *::before { animation: none !important; transition: none !important; }
+  .focus-burst circle, .focus-burst path, .focus-check-big circle, .focus-check-big path { stroke-dashoffset: 0; }
+}

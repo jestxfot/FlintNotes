@@ -22,9 +22,13 @@ interface DailyNotes {
  * the whole plan is a button away. The task in front is worked out from the notes (the plan's block that runs now,
  * else the next of today); a task chosen by hand stays in front until it is done, kept in the plugin's settings.
  */
+export type Leave = 'done' | 'skip' | 'later'
+
 export default class Focus extends Plugin {
-  /** Tells the view to draw again: the chosen task changed. */
-  events = new Events<{ change: [] }>()
+  /** Tells the view to draw again (the chosen task changed), and that the task in front is about to leave (to animate it). */
+  events = new Events<{ change: []; leave: [kind: Leave] }>()
+  /** How many focus tabs are open: with none, nothing waits for an animation. */
+  viewers = 0
 
   tasks = () => this.app.services.get<TasksService>('tasks')
 
@@ -47,7 +51,7 @@ export default class Focus extends Plugin {
 
     this.addCommand({ id: 'open', name: 'Фокус: открыть', icon: 'crosshair', scope: 'vault', hotkey: 'Alt+F', callback: () => app.workspace.openView(VIEW, 'Фокус') })
     this.addCommand({ id: 'done', name: 'Фокус: текущая задача выполнена', icon: 'check', callback: () => void this.done() })
-    this.addCommand({ id: 'skip', name: 'Фокус: следующая задача', icon: 'skip-forward', callback: () => this.skip() })
+    this.addCommand({ id: 'skip', name: 'Фокус: следующая задача', icon: 'skip-forward', callback: () => void this.skip() })
     this.addCommand({ id: 'later', name: 'Фокус: отложить текущую задачу на завтра', icon: 'calendar-arrow-up', callback: () => void this.later() })
     this.addCommand({ id: 'pick', name: 'Фокус: выбрать задачу…', icon: 'list-checks', callback: () => this.pick() })
     this.addCommand({ id: 'show', name: 'Фокус: открыть текущую задачу в заметке', icon: 'file-text', callback: () => this.show() })
@@ -76,6 +80,20 @@ export default class Focus extends Plugin {
     this.events.trigger('change')
   }
 
+  /** Lets an open tab show the task leaving (ticked, skipped, put off) before it is gone. */
+  private async leave(kind: Leave): Promise<void> {
+    if (!this.viewers) return
+    this.events.trigger('leave', kind)
+    await new Promise((resolve) => setTimeout(resolve, 420))
+  }
+
+  /** How today goes: tasks ticked today, and how many are still in the list. */
+  today(list = this.list()): { done: number; left: number } {
+    const day = moment().format('YYYY-MM-DD')
+    const done = (this.tasks()?.all() ?? []).filter((task) => (task.status === 'x' || task.status === 'X') && task.done === day).length
+    return { done, left: list.length }
+  }
+
   private need(): Candidate | null {
     const current = this.current()
     if (!current) this.app.notice(this.tasks() ? 'На сегодня задач нет' : 'Включите плагин «Задачи»')
@@ -86,21 +104,24 @@ export default class Focus extends Plugin {
     const current = this.need()
     if (!current) return
     const after = this.list().find((one) => one.key !== current.key)
+    await this.leave('done')
     try {
       await this.tasks()!.toggle(current.task)
       this.choose(after?.key ?? '')
     } catch (err) {
+      this.events.trigger('change')
       this.app.notice(`Не удалось отметить: ${errorMessage(err)}`)
     }
   }
 
-  skip(): void {
+  async skip(): Promise<void> {
     const list = this.list()
     const current = this.current(list)
     if (!current) return void this.need()
     const at = list.findIndex((one) => one.key === current.key)
     const next = list[(at + 1) % list.length]
     if (next.key === current.key) return this.app.notice('Других задач на сегодня нет')
+    await this.leave('skip')
     this.choose(next.key)
   }
 
@@ -111,11 +132,13 @@ export default class Focus extends Plugin {
     const update = this.tasks()?.update
     if (!update) return this.app.notice('Обновите плагин «Задачи»')
     const after = this.list().find((one) => one.key !== current.key)
+    await this.leave('later')
     try {
       await update(current.task, { scheduled: moment().add(1, 'day').format('YYYY-MM-DD') })
       this.choose(after?.key ?? '')
       this.app.notice('Отложено на завтра')
     } catch (err) {
+      this.events.trigger('change')
       this.app.notice(`Не удалось отложить: ${errorMessage(err)}`)
     }
   }

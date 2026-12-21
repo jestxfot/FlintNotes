@@ -15,6 +15,8 @@ export interface FocusTask {
   due?: string
   scheduled?: string
   start?: string
+  /** The day it was ticked. */
+  done?: string
 }
 
 export type Why = 'now' | 'next' | 'plan' | 'today' | 'overdue' | 'missed'

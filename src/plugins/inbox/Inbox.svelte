@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { flip } from 'svelte/animate'
+  import { fly, slide } from 'svelte/transition'
   import { path, renderInline, watch, type App } from '../../api'
   import type { Action, InboxStore } from './index'
   import type { InboxItem } from './model'
@@ -29,12 +31,20 @@
 
   let text = $state('')
   let saving = $state(false)
+  /** The field glows once when a thought is written. */
+  let saved = $state(0)
   const save = async () => {
     if (!text.trim() || saving) return
     saving = true
-    if (await capture(text)) text = ''
+    if (await capture(text)) {
+      text = ''
+      saved++
+    }
     saving = false
   }
+  // Items come in, go out and close the gap with a short movement; none for those who asked the system for less.
+  const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+  const ms = (n: number) => (still ? 0 : n)
 
   const name = (note: string) => path.stripExt(path.basename(note))
   const icon = (node: HTMLElement, l: { icon: string; color?: string }) => {
@@ -49,14 +59,22 @@
   }
   const open = (item: InboxItem, event?: MouseEvent) => app.workspace.openFile(item.path, { line: item.line, newTab: !!event && (event.ctrlKey || event.metaKey) })
 
-  /** Items grouped by when they were written: today, yesterday, … */
+  /**
+   * Items grouped by when they were written: today, yesterday, … Each is known by its note and words (not its line,
+   * which moves when a line above is sorted away), so only the sorted one leaves and the rest just close the gap.
+   */
   const groups = $derived.by(() => {
-    const out: { label: string; items: InboxItem[] }[] = []
+    const out: { label: string; items: (InboxItem & { key: string })[] }[] = []
+    const seen = new Map<string, number>()
     for (const item of items.current.list) {
+      const base = `${item.path}\n${item.raw}`
+      const n = seen.get(base) ?? 0
+      seen.set(base, n + 1)
       const label = when(item)
       const last = out[out.length - 1]
-      if (last?.label === label) last.items.push(item)
-      else out.push({ label, items: [item] })
+      const keyed = { ...item, key: `${base}\n${n}` }
+      if (last?.label === label) last.items.push(keyed)
+      else out.push({ label, items: [keyed] })
     }
     return out
   })
@@ -78,7 +96,7 @@
     </nav>
   </header>
 
-  <form class="inbox-capture" onsubmit={(event) => (event.preventDefault(), void save())}>
+  <form class="inbox-capture" class:saved={saved % 2 === 1} class:saved-again={saved > 0 && saved % 2 === 0} onsubmit={(event) => (event.preventDefault(), void save())}>
     <input bind:value={text} placeholder="Что пришло в голову?" aria-label="Новая мысль" enterkeyhint="done" />
     <button type="submit" disabled={!text.trim() || saving}>Записать</button>
   </form>
@@ -87,11 +105,11 @@
     <p class="inbox-muted">Ищу строки с меткой…</p>
   {:else}
     {#each groups as group (group.label)}
-      <section class="inbox-group">
+      <section class="inbox-group" transition:slide={{ duration: ms(200) }}>
         <h2>{group.label}</h2>
         <ul>
-          {#each group.items as item (item.path + ':' + item.line)}
-            <li class="inbox-item">
+          {#each group.items as item (item.key)}
+            <li class="inbox-item" animate:flip={{ duration: ms(260) }} in:fly={{ y: -10, duration: ms(280) }} out:fly={{ x: 64, duration: ms(260) }}>
               <button type="button" class="inbox-text" title="Открыть в заметке" onclick={(e) => open(item, e)}>
                 {#if item.task}<span class="inbox-box" aria-label="задача">☐</span>{/if}<span use:inline={item}></span>
               </button>
@@ -106,6 +124,9 @@
         </ul>
       </section>
     {:else}
+      <div class="inbox-done" in:fly={{ y: 10, duration: ms(400), delay: ms(150) }}>
+        <svg class="inbox-check" viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="52" /><path d="M38 62l15 15 30-32" /></svg>
+      </div>
       <p class="inbox-empty">Всё разобрано. Новая мысль — в поле выше, <kbd>Alt+I</kbd> из любого места или кнопка «Записать во входящие».</p>
     {/each}
   {/if}
@@ -117,7 +138,7 @@
       <ul>
         {#each loose.current as note (note)}
           {@const l = look(note)}
-          <li class="inbox-item">
+          <li class="inbox-item" animate:flip={{ duration: ms(260) }} out:fly={{ x: 64, duration: ms(260) }}>
             <button type="button" class="inbox-text" onclick={() => app.workspace.openFile(note)}>{#if l}<span use:icon={l}></span>{/if}{name(note)}</button>
             <div class="inbox-actions"><button type="button" onclick={() => place(note)}><span use:icon={{ icon: 'map-pin' }}></span>Разместить…</button></div>
           </li>
