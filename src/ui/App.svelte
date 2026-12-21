@@ -86,6 +86,102 @@
 
   const { workspace, settings } = app
   const tabs = watch(workspace, ['layout-change'], () => workspace.leaves.filter((leaf) => !leaf.host).map(({ id, path, title, pinned }) => ({ id, path, title, pinned: !!pinned })))
+  type TabInfo = (typeof tabs.current)[number]
+  const pinnedTabs = $derived(tabs.current.filter((tab) => tab.pinned))
+  const plainTabs = $derived(tabs.current.filter((tab) => !tab.pinned))
+
+  // ---- the strip of tabs: it scrolls sideways (the wheel scrolls it), its edges fade where more tabs are hidden,
+  // the open tab is brought into sight, and the count at its end opens the list of all tabs.
+  let strip = $state<HTMLElement>()
+  let edges = $state({ left: false, right: false })
+  function measureStrip() {
+    const el = strip
+    if (!el) return
+    const left = el.scrollLeft > 2
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2
+    if (left !== edges.left || right !== edges.right) edges = { left, right }
+  }
+  function stripWheel(node: HTMLElement) {
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY) || node.scrollWidth <= node.clientWidth) return
+      event.preventDefault()
+      node.scrollLeft += event.deltaY * (event.deltaMode === 1 ? 32 : 1)
+    }
+    node.addEventListener('wheel', onWheel, { passive: false })
+    const sized = new ResizeObserver(() => (revealActive(), measureStrip()))
+    sized.observe(node)
+    return {
+      destroy() {
+        node.removeEventListener('wheel', onWheel)
+        sized.disconnect()
+      },
+    }
+  }
+  // Scrolls only the strip (scrollIntoView would move the page too), keeping the open tab clear of the faded edges.
+  function revealActive() {
+    const tab = strip?.querySelector<HTMLElement>('.tab.active')
+    if (!strip || !tab) return
+    const room = 40
+    const from = tab.getBoundingClientRect().left - strip.getBoundingClientRect().left + strip.scrollLeft
+    const left = from - room
+    const right = from + tab.offsetWidth + room - strip.clientWidth
+    const to = strip.scrollLeft > left ? left : strip.scrollLeft < right ? right : strip.scrollLeft
+    if (to !== strip.scrollLeft) strip.scrollTo({ left: Math.max(0, to), behavior: Math.abs(to - strip.scrollLeft) < strip.clientWidth ? 'smooth' : 'instant' })
+  }
+  $effect(() => {
+    void activeId.current
+    void tabs.current
+    // After the strip is drawn: the open tab in sight, and the faded edges for what is left out.
+    requestAnimationFrame(() => {
+      revealActive()
+      measureStrip()
+      setTimeout(measureStrip, 350)
+    })
+  })
+
+  let tabsOpen = $state(false)
+  let tabsQuery = $state('')
+  let tabsPick = $state(0)
+  const listedTabs = $derived.by(() => {
+    const wanted = tabsQuery.trim().toLowerCase()
+    return tabs.current.filter((tab) => !wanted || `${tab.title ?? ''} ${tab.path}`.toLowerCase().includes(wanted))
+  })
+  $effect(() => {
+    if (!tabsOpen) tabsQuery = ''
+  })
+  $effect(() => {
+    void tabsQuery
+    tabsPick = 0
+  })
+  function pickTab(id: number) {
+    workspace.setActive(leafById(id))
+    tabsOpen = false
+  }
+  function tabsKey(event: KeyboardEvent) {
+    if (event.key === 'ArrowDown') tabsPick = Math.min(listedTabs.length - 1, tabsPick + 1)
+    else if (event.key === 'ArrowUp') tabsPick = Math.max(0, tabsPick - 1)
+    else if (event.key === 'Enter' && listedTabs[tabsPick]) pickTab(listedTabs[tabsPick].id)
+    else return
+    event.preventDefault()
+  }
+  /** A list that closes on Escape or a click anywhere outside it (its own button toggles it). */
+  function popover(node: HTMLElement) {
+    const down = (event: PointerEvent) => {
+      const target = event.target as Element
+      if (!node.contains(target) && !target.closest?.('.tabs-count')) tabsOpen = false
+    }
+    const key = (event: KeyboardEvent) => event.key === 'Escape' && (tabsOpen = false)
+    document.addEventListener('pointerdown', down, true)
+    document.addEventListener('keydown', key)
+    return {
+      destroy() {
+        document.removeEventListener('pointerdown', down, true)
+        document.removeEventListener('keydown', key)
+      },
+    }
+  }
+  const focusOnMount = (node: HTMLElement) => void requestAnimationFrame(() => node.focus())
+
   /** The tab another tab is being dragged over, and on which side of it. */
   let dropTab = $state<{ id: number; after: boolean } | null>(null)
   const compactPins = watch(settings, ['change'], () => settings.get<boolean>('core', 'pinnedCompact') !== false)
@@ -98,9 +194,15 @@
       { section: 'open', icon: leaf.pinned ? 'pin-off' : 'pin', title: leaf.pinned ? 'Открепить вкладку' : 'Закрепить вкладку', onClick: () => workspace.togglePin(leaf) },
       { section: 'action', icon: 'x', title: 'Закрыть', onClick: () => workspace.close(leaf, true) },
       { section: 'action', icon: 'copy-x', title: 'Закрыть остальные', onClick: () => workspace.leaves.filter((one) => one !== leaf).forEach((one) => workspace.close(one)) },
+      { section: 'action', icon: 'arrow-right-to-line', title: 'Закрыть вкладки справа', onClick: () => closeRightOf(leaf) },
     ])
   }
   const activeId = watch(workspace, ['active-change'], () => workspace.active?.id ?? null)
+  /** Closes the tabs after this one in the strip (not the pinned ones). */
+  function closeRightOf(leaf: (typeof workspace.leaves)[number]) {
+    const strip = workspace.leaves.filter((one) => !one.host)
+    strip.slice(strip.indexOf(leaf) + 1).forEach((one) => workspace.close(one))
+  }
   /** Whether the open tab is being read rather than edited; `null` for a tab that has no such choice. */
   const readable = watch(workspace, ['active-change'], () => (workspace.active?.view?.setReading ? !!workspace.active.view.reading : null))
   const hasRightPanels = watch(app.panels, ['change'], () => app.panels.has('right'))
@@ -532,7 +634,7 @@
       app.commands.add({ id: 'core:float-left-sidebar', name: 'Левая панель: плавающая или прикреплённая', icon: 'panel-left-dashed', callback: () => setFloating('left', !floats.left) }),
       app.commands.add({ id: 'core:float-right-sidebar', name: 'Правая панель: плавающая или прикреплённая', icon: 'panel-right-dashed', callback: () => setFloating('right', !floats.right) }),
       app.commands.add({ id: 'core:new-note', name: 'Новая заметка', hotkey: 'Alt+N', callback: () => void newNote() }),
-      app.commands.add({ id: 'core:show-tabs', name: 'Открытые вкладки списком', icon: 'layers', callback: () => (layout.mobile ? (sheet = 'tabs') : openTabList()) }),
+      app.commands.add({ id: 'core:show-tabs', name: 'Открытые вкладки списком', icon: 'layers', callback: () => (layout.mobile ? (sheet = 'tabs') : tabs.current.length > 1 ? (tabsOpen = true) : openTabList()) }),
       app.commands.add({ id: 'core:toggle-mobile-layout', name: 'Вид телефона или компьютера на этом устройстве', icon: 'monitor-smartphone', callback: toggleLayout }),
       // Opening a note from a drawer puts the note on screen: the drawer goes.
       workspace.on('active-change', () => layout.mobile && drawer && (drawer = null)),
@@ -560,6 +662,7 @@
           ['core:next-tab', 'Следующая вкладка', 'chevron-right', () => stepTab(1)],
           ['core:previous-tab', 'Предыдущая вкладка', 'chevron-left', () => stepTab(-1)],
           ['core:close-other-tabs', 'Закрыть остальные вкладки', 'copy-x', () => workspace.leaves.filter((leaf) => leaf !== workspace.active).forEach((leaf) => workspace.close(leaf))],
+          ['core:close-tabs-right', 'Закрыть вкладки справа от открытой', 'arrow-right-to-line', () => workspace.active && closeRightOf(workspace.active)],
           ['core:close-all-tabs', 'Закрыть все вкладки', 'square-x', () => [...workspace.leaves].forEach((leaf) => workspace.close(leaf))],
           ['core:copy-path', 'Копировать путь открытого файла', 'clipboard', () => withFile((path) => void navigator.clipboard.writeText(path).then(() => app.notice('Скопировано')))],
           ['core:rename-active', 'Переименовать открытую заметку', 'pencil', () => document.querySelector<HTMLInputElement>('.leaf:not([hidden]) > .leaf-view:not([hidden]) .inline-title')?.select()],
@@ -817,6 +920,67 @@
     </Sheet>
   {/if}
 {:else}
+  {#snippet tabItem(tab: TabInfo)}
+        <div
+          class="tab"
+          class:active={tab.id === activeId.current}
+          class:pinned={tab.pinned}
+          class:compact={tab.pinned && compactPins.current}
+          class:drop-before={dropTab?.id === tab.id && !dropTab.after}
+          class:drop-after={dropTab?.id === tab.id && dropTab.after}
+          oncontextmenu={(event) => tabMenu(event, tab.id)}
+          ondragover={(event) => {
+            // A tab dragged over another shows where it would land: before it or after it.
+            if (!drag.note) return
+            event.preventDefault()
+            const box = event.currentTarget.getBoundingClientRect()
+            dropTab = { id: tab.id, after: event.clientX > box.left + box.width / 2 }
+          }}
+          ondragleave={() => (dropTab = null)}
+          ondrop={(event) => {
+            event.preventDefault()
+            const moved = workspace.leaves.find((leaf) => leaf.path === drag.note)
+            const target = leafById(tab.id)
+            if (moved && target && dropTab) workspace.moveLeaf(moved, dropTab.after ? (workspace.leaves[workspace.leaves.indexOf(target) + 1] ?? null) : target)
+            dropTab = null
+            drag.note = null
+          }}
+          role="presentation"
+        >
+            <button
+              class="tab-title"
+              role="tab"
+              aria-selected={tab.id === activeId.current}
+              title={tab.path.startsWith('view:') ? (tab.title ?? '') : tab.path}
+              onclick={() => workspace.setActive(leafById(tab.id))}
+              onauxclick={(event) => event.button === 1 && workspace.close(leafById(tab.id))}
+              draggable="true"
+              ondragstart={(event) => {
+                event.dataTransfer?.setData('text/plain', tab.path)
+                // The sidebars change to show where the note can go; Chrome cancels a drag
+                // whose surroundings change while it is starting. So: a moment later.
+                setTimeout(() => (drag.note = tab.path))
+              }}
+              ondragend={() => (drag.note = null)}
+            >
+              {#key `${tabLook(tab.path)?.icon}|${tab.pinned}`}
+                {#if tabLook(tab.path)?.icon}<span class="tab-icon" style:color={app.icons.css(tabLook(tab.path)?.color)} use:drawIcon={[tabLook(tab.path)?.icon, tab.path, tab.pinned]}></span>{/if}
+              {/key}
+              {#if tab.pinned && compactPins.current}
+                <!-- A pinned tab is only a sign: the note's icon, or the emoji or first letter of its name. -->
+                {#if !tabLook(tab.path)?.icon}<span class="tab-sign">{sign(tab.title ?? title(tab.path))}</span>{/if}
+              {:else}
+                <span class="tab-name">{tab.title ?? title(tab.path)}</span>
+              {/if}
+            </button>
+            {#if !tab.pinned}
+              <button class="tab-close" aria-label="Закрыть вкладку" title="Закрыть (средняя кнопка мыши — тоже)" onclick={() => workspace.close(leafById(tab.id))}>
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>
+              </button>
+            {/if}
+          </div>
+  {/snippet}
+
 <div class="app">
   <!-- The strips show while they have buttons, and while something is dragged that could become one. -->
   {#if (ribbons.current.left || drag.note || drag.panel || drag.button) && look.current.ribbon}<Ribbon side="left" floating={!ribbons.current.left} />{/if}
@@ -837,72 +1001,51 @@
       <button class="bar-button" title={`${tip('Показать или скрыть левую панель', 'core:toggle-sidebar')}. Правый щелчок — плавающая или закреплённая`} aria-label="Левая панель" aria-pressed={floats.left ? peek.left : leftOpen} onclick={() => toggleSide('left')} oncontextmenu={(event) => sideMenu(event, 'left')}>
         <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="M6 2.5v11" /></svg>
       </button>
-      <div class="tabs" role="tablist">
-        {#each tabs.current as tab (tab.id)}
-          <div
-            class="tab"
-            class:active={tab.id === activeId.current}
-            class:pinned={tab.pinned}
-            class:compact={tab.pinned && compactPins.current}
-            class:drop-before={dropTab?.id === tab.id && !dropTab.after}
-            class:drop-after={dropTab?.id === tab.id && dropTab.after}
-            oncontextmenu={(event) => tabMenu(event, tab.id)}
-            ondragover={(event) => {
-              // A tab dragged over another shows where it would land: before it or after it.
-              if (!drag.note) return
-              event.preventDefault()
-              const box = event.currentTarget.getBoundingClientRect()
-              dropTab = { id: tab.id, after: event.clientX > box.left + box.width / 2 }
-            }}
-            ondragleave={() => (dropTab = null)}
-            ondrop={(event) => {
-              event.preventDefault()
-              const moved = workspace.leaves.find((leaf) => leaf.path === drag.note)
-              const target = leafById(tab.id)
-              if (moved && target && dropTab) workspace.moveLeaf(moved, dropTab.after ? (workspace.leaves[workspace.leaves.indexOf(target) + 1] ?? null) : target)
-              dropTab = null
-              drag.note = null
-            }}
-            role="presentation"
-          >
-            <button
-              class="tab-title"
-              role="tab"
-              aria-selected={tab.id === activeId.current}
-              title={tab.title ?? tab.path}
-              onclick={() => workspace.setActive(leafById(tab.id))}
-              onauxclick={(event) => event.button === 1 && workspace.close(leafById(tab.id))}
-              draggable="true"
-              ondragstart={(event) => {
-                event.dataTransfer?.setData('text/plain', tab.path)
-                // The sidebars change to show where the note can go; Chrome cancels a drag
-                // whose surroundings change while it is starting. So: a moment later.
-                setTimeout(() => (drag.note = tab.path))
-              }}
-              ondragend={() => (drag.note = null)}
-            >
-              {#key `${tabLook(tab.path)?.icon}|${tab.pinned}`}
-                {#if tabLook(tab.path)?.icon}<span class="tab-icon" style:color={app.icons.css(tabLook(tab.path)?.color)} use:drawIcon={[tabLook(tab.path)?.icon, tab.path, tab.pinned]}></span>{/if}
-              {/key}
-              {#if tab.pinned && compactPins.current}
-                <!-- A pinned tab is only a sign: the note's icon, or the emoji or first letter of its name. -->
-                {#if !tabLook(tab.path)?.icon}<span class="tab-sign">{sign(tab.title ?? title(tab.path))}</span>{/if}
-              {:else}
-                {tab.title ?? title(tab.path)}
-              {/if}
-            </button>
-            {#if !tab.pinned}
-              <button class="tab-close" aria-label="Закрыть вкладку" onclick={() => workspace.close(leafById(tab.id))}>
-                ×
-              </button>
-            {/if}
-          </div>
-        {/each}
-        <button class="bar-button" title="Новая заметка в новой вкладке" aria-label="Новая вкладка" onclick={() => newNote(true)}>
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
-        </button>
+      <!-- Pinned tabs stand apart, as small signs; the others keep a readable width and scroll sideways. -->
+      {#if pinnedTabs.length}
+        <div class="tabs-pinned" role="tablist" aria-label="Закреплённые вкладки">
+          {#each pinnedTabs as tab (tab.id)}{@render tabItem(tab)}{/each}
+        </div>
+      {/if}
+      <div class="tabs" class:fade-left={edges.left} class:fade-right={edges.right} role="tablist" aria-label="Вкладки" bind:this={strip} onscroll={measureStrip} use:stripWheel>
+        {#each plainTabs as tab (tab.id)}{@render tabItem(tab)}{/each}
       </div>
-      <Toolbar place="tab-bar" />
+      <button class="bar-button new-tab" title="Новая заметка в новой вкладке" aria-label="Новая вкладка" onclick={() => newNote(true)}>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
+      </button>
+      {#if tabs.current.length > 1}
+        <div class="tabs-more">
+          <button class="bar-button tabs-count" class:open={tabsOpen} title={tip('Все вкладки списком', 'core:show-tabs')} aria-label="Все вкладки" aria-expanded={tabsOpen} onclick={() => (tabsOpen = !tabsOpen)}>
+            <span>{tabs.current.length}</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5" /></svg>
+          </button>
+          {#if tabsOpen}
+            <div class="tabs-pop" role="dialog" aria-label="Все вкладки" use:popover>
+              <input class="tabs-pop-search" placeholder="Найти вкладку…" bind:value={tabsQuery} use:focusOnMount onkeydown={tabsKey} />
+              <div class="tabs-pop-list">
+                {#each listedTabs as tab, i (tab.id)}
+                  <div class="tabs-pop-row" class:active={tab.id === activeId.current} class:picked={i === tabsPick}>
+                    <button class="tabs-pop-open" onclick={() => pickTab(tab.id)}>
+                      <span class="tabs-pop-icon" style:color={app.icons.css(tabLook(tab.path)?.color)}>{#if tabLook(tab.path)?.icon}<span use:iconOf={tabLook(tab.path)?.icon ?? 'file-text'}></span>{:else}<span use:iconOf={tab.path.startsWith('view:') ? 'layout-panel-top' : 'file-text'}></span>{/if}</span>
+                      <span class="tabs-pop-name">{tab.title ?? title(tab.path)}</span>
+                      {#if !tab.path.startsWith('view:') && dirname(tab.path)}<span class="tabs-pop-folder">{dirname(tab.path)}</span>{/if}
+                    </button>
+                    <button class="tabs-pop-pin" class:on={tab.pinned} title={tab.pinned ? 'Открепить' : 'Закрепить'} aria-label={tab.pinned ? 'Открепить' : 'Закрепить'} onclick={() => { const leaf = leafById(tab.id); if (leaf) workspace.togglePin(leaf) }}><span use:iconOf={'pin'}></span></button>
+                    <button class="tabs-pop-close" title={tab.pinned ? 'Закрыть закреплённую' : 'Закрыть'} aria-label="Закрыть" onclick={() => { const leaf = leafById(tab.id); if (leaf) workspace.close(leaf, true) }}><span use:iconOf={'x'}></span></button>
+                  </div>
+                {:else}
+                  <p class="tabs-pop-empty">Нет таких вкладок</p>
+                {/each}
+              </div>
+              <div class="tabs-pop-foot">
+                <button onclick={() => app.commands.run('core:close-other-tabs')}>Закрыть остальные</button>
+                <button onclick={() => (app.commands.run('core:close-all-tabs'), (tabsOpen = false))}>Закрыть все, кроме закреплённых</button>
+              </div>
+            </div>
+          {/if}
+        </div>
+      {/if}
+      <div class="tabbar-gap"></div>
+        <div class="tabbar-tools"><Toolbar place="tab-bar" /></div>
       <button class="bar-button" title={`${tip('Показать или скрыть правую панель', 'core:toggle-right-sidebar')}. Правый щелчок — плавающая или закреплённая`} aria-label="Правая панель" aria-pressed={floats.right ? peek.right : rightOpen} onclick={() => toggleSide('right')} oncontextmenu={(event) => sideMenu(event, 'right')}>
         <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="M10 2.5v11" /></svg>
       </button>
@@ -1029,35 +1172,105 @@
      open tab is a piece of the page rising into the band, joined to the page
      by small inward curves; the other tabs are plain text set apart by hairlines. */
   .tabbar {
+    position: relative;
     display: flex;
     align-items: flex-end;
     gap: 2px;
     height: 40px;
-    padding: 0 8px;
+    padding: 0 6px;
     background: var(--bg-alt);
   }
 
+  /* Pinned tabs: small signs at the left, apart from the rest by a line. */
+  .tabs-pinned {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    align-self: stretch;
+    flex: none;
+    padding: 6px 8px 0 4px;
+  }
+
+  .tabs-pinned::after {
+    content: '';
+    position: absolute;
+    right: 0;
+    top: 13px;
+    bottom: 7px;
+    width: 1px;
+    background: var(--border);
+  }
+
+  .tabs-pinned .tab.compact {
+    align-self: center;
+    height: 28px;
+    margin-top: 0;
+    border-radius: var(--radius-m);
+  }
+
+  .tabs-pinned .tab.compact::before,
+  .tabs-pinned .tab.compact::after {
+    display: none;
+  }
+
+  .tabs-pinned .tab.compact.active {
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    color: var(--accent);
+    box-shadow: inset 0 -2px 0 var(--accent);
+  }
+
+  .tabs-pinned .tab.compact:not(.active):hover {
+    background: var(--bg-hover);
+  }
+
+  /* The other tabs: a readable width each, scrolled sideways when they do not fit, the hidden ends faded. */
   .tabs {
     display: flex;
     align-items: flex-end;
-    flex: 1;
+    flex: 0 1 auto;
     align-self: stretch;
     min-width: 0;
-    padding: 6px 8px 0;
+    padding: 6px 10px 0;
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
+    overscroll-behavior-x: contain;
+  }
+
+  .tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .tabs.fade-left {
+    mask-image: linear-gradient(to right, transparent 0, #000 36px);
+  }
+
+  .tabs.fade-right {
+    mask-image: linear-gradient(to left, transparent 0, #000 36px);
+  }
+
+  .tabs.fade-left.fade-right {
+    mask-image: linear-gradient(to right, transparent 0, #000 36px, #000 calc(100% - 36px), transparent 100%);
   }
 
   .tab {
     position: relative;
     display: flex;
     align-items: center;
-    flex: 0 1 220px;
+    flex: 0 1 200px;
     align-self: stretch;
-    min-width: 72px;
+    min-width: 120px;
     border-radius: var(--radius-l) var(--radius-l) 0 0;
     color: var(--text-muted);
+    animation: tab-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  @keyframes tab-in {
+    from {
+      opacity: 0;
+      translate: 0 8px;
+    }
   }
 
   /* A hairline between two tabs that are both at rest. */
@@ -1065,8 +1278,8 @@
     content: '';
     position: absolute;
     left: 0;
-    top: 9px;
-    bottom: 9px;
+    top: 10px;
+    bottom: 8px;
     width: 1px;
     background: var(--border);
   }
@@ -1092,6 +1305,7 @@
   .tab.active {
     background: var(--bg);
     color: var(--text);
+    box-shadow: 0 -1px 0 color-mix(in srgb, var(--border) 70%, transparent);
   }
 
   /* The curves that join the open tab to the page below it. */
@@ -1117,7 +1331,226 @@
 
   /* The cross shows on the open tab, and on another when the pointer is over it. */
   .tab:not(.active):not(:hover) .tab-close {
-    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .tabbar > .bar-button,
+  .tabs-more > .bar-button {
+    align-self: center;
+  }
+
+  .new-tab {
+    margin-left: 2px;
+  }
+
+  /* How many tabs are open; it opens the list of them all. */
+  .tabs-more {
+    position: relative;
+    display: flex;
+    align-self: center;
+  }
+
+  .tabbar-gap {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .tabs-count {
+    width: auto;
+    gap: 2px;
+    padding: 0 6px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabs-count svg {
+    width: 13px;
+    height: 13px;
+    transition: rotate 0.2s;
+  }
+
+  .tabs-count.open {
+    background: var(--bg-hover);
+    color: var(--text);
+  }
+
+  .tabs-count.open svg {
+    rotate: 180deg;
+  }
+
+  .tabs-pop {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    z-index: 60;
+    display: flex;
+    flex-direction: column;
+    width: min(380px, 80vw);
+    max-height: min(520px, 70vh);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-l);
+    background: var(--bg);
+    box-shadow: var(--shadow);
+    animation: tabs-pop 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+    transform-origin: top right;
+  }
+
+  @keyframes tabs-pop {
+    from {
+      opacity: 0;
+      scale: 0.97;
+      translate: 0 -4px;
+    }
+  }
+
+  .tabs-pop-search {
+    margin: 8px;
+    padding: 7px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
+    background: var(--bg-alt);
+    color: var(--text);
+    font: inherit;
+  }
+
+  .tabs-pop-search:focus {
+    outline: 2px solid var(--accent);
+    outline-offset: -1px;
+  }
+
+  .tabs-pop-list {
+    flex: 1;
+    min-height: 0;
+    padding: 0 6px 6px;
+    overflow-y: auto;
+  }
+
+  .tabs-pop-row {
+    display: flex;
+    align-items: center;
+    border-radius: var(--radius-m);
+  }
+
+  .tabs-pop-row:hover,
+  .tabs-pop-row.picked {
+    background: var(--bg-hover);
+  }
+
+  .tabs-pop-row.active .tabs-pop-name {
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  .tabs-pop-open {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding: 6px 8px;
+    text-align: left;
+  }
+
+  .tabs-pop-icon {
+    display: inline-flex;
+    flex: none;
+    color: var(--text-muted);
+  }
+
+  .tabs-pop-icon :global(svg) {
+    width: 15px;
+    height: 15px;
+  }
+
+  .tabs-pop-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .tabs-pop-folder {
+    margin-left: auto;
+    padding-left: 8px;
+    overflow: hidden;
+    color: var(--text-faint);
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex-shrink: 1;
+    max-width: 45%;
+  }
+
+  .tabs-pop-pin,
+  .tabs-pop-close {
+    display: inline-flex;
+    flex: none;
+    padding: 5px;
+    border-radius: var(--radius-s);
+    color: var(--text-faint);
+    opacity: 0;
+  }
+
+  .tabs-pop-pin.on {
+    opacity: 1;
+    color: var(--accent);
+  }
+
+  .tabs-pop-row:hover :is(.tabs-pop-pin, .tabs-pop-close),
+  .tabs-pop-row.picked :is(.tabs-pop-pin, .tabs-pop-close) {
+    opacity: 1;
+  }
+
+  .tabs-pop-pin:hover,
+  .tabs-pop-close:hover {
+    background: var(--bg);
+    color: var(--text);
+  }
+
+  .tabs-pop-pin :global(svg),
+  .tabs-pop-close :global(svg) {
+    width: 14px;
+    height: 14px;
+  }
+
+  .tabs-pop-empty {
+    padding: 10px;
+    color: var(--text-muted);
+    text-align: center;
+  }
+
+  .tabs-pop-foot {
+    display: flex;
+    gap: 4px;
+    justify-content: flex-end;
+    padding: 6px 8px;
+    border-top: 1px solid var(--border);
+  }
+
+  .tabs-pop-foot button {
+    padding: 4px 8px;
+    border-radius: var(--radius-m);
+    color: var(--text-muted);
+    font-size: 12px;
+  }
+
+  .tabs-pop-foot button:hover {
+    background: var(--bg-hover);
+    color: var(--text);
+  }
+
+  /* Plugins' buttons: a group of their own at the right, apart from the tabs. */
+  .tabbar-tools {
+    display: flex;
+    align-items: center;
+    align-self: center;
+    margin: 0 2px 0 6px;
+    padding: 0 4px 0 6px;
+    border-left: 1px solid var(--border);
+  }
+
+  .tabbar-tools:empty {
+    display: none;
   }
 
   .bar-button {
@@ -1190,17 +1623,19 @@
   /* A pinned tab takes only the room of its sign. */
   .tab.compact {
     flex: 0 0 auto;
-    min-width: 0;
+    min-width: 32px;
     max-width: none;
   }
 
   .tab.compact .tab-title {
     justify-content: center;
-    padding: 6px 10px 0;
+    margin-top: 0;
+    padding: 0 9px;
   }
 
   .tab-sign {
-    font-size: 15px;
+    font-size: 14px;
+    font-weight: 600;
     line-height: 1;
   }
 
@@ -1214,20 +1649,26 @@
      A name too long for the tab fades out at the edge instead of losing three letters to dots.
      The whole height of the tab is its button, and the strip's edge above it too: a click there does not move the window. */
   .tab-title {
+    display: flex;
     flex: 1;
+    align-items: center;
     align-self: stretch;
     min-width: 0;
     margin-top: -6px;
-    padding: 6px 8px 0 10px;
+    padding: 6px 8px 0 12px;
     overflow: hidden;
     text-align: left;
     white-space: nowrap;
     mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent calc(100% - 4px));
   }
 
+  .tab-name {
+    overflow: hidden;
+  }
+
   .tab.active .tab-title,
   .tab:hover .tab-title {
-    mask-image: linear-gradient(to right, #000 calc(100% - 42px), transparent calc(100% - 24px));
+    mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent calc(100% - 24px));
   }
 
   .tab.compact .tab-title {
@@ -1236,26 +1677,46 @@
 
   .tab-icon {
     display: inline-flex;
-    margin-right: 6px;
+    flex: none;
+    margin-right: 7px;
     font-size: 14px;
-    vertical-align: -2px;
+  }
+
+  .tab.compact .tab-icon {
+    margin-right: 0;
   }
 
   .tab-close {
     position: absolute;
     top: 50%;
-    right: 5px;
+    right: 6px;
+    display: inline-flex;
+    padding: 3px;
     translate: 0 -50%;
-    padding: 0 5px;
     border-radius: var(--radius-s);
     color: var(--text-faint);
-    font-size: 16px;
-    line-height: 20px;
+    transition: opacity 0.12s, background 0.12s;
+  }
+
+  .tab-close svg {
+    width: 13px;
+    height: 13px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+    stroke-linecap: round;
   }
 
   .tab-close:hover {
     background: var(--bg-hover);
     color: var(--text);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .tab,
+    .tabs-pop {
+      animation: none;
+    }
   }
 
   .content {
